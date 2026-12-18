@@ -14,7 +14,7 @@ TypeScript sources live in `src/`. Build to `dist/` before loading in Chrome:
 npm run dev        # watch, launch Chrome with dist/, hot-swap CSS, auto-reload JS changes
 npm run dev:chrome # same dev loop using the normal Chrome profile/extensions
 npm run build      # compile once for production/load-unpacked
-npm run typecheck  # type-check only (no output)
+npm run typecheck  # type-check sources and tests (no output)
 ```
 
 Load the extension from `dist/` (not the project root):
@@ -39,7 +39,7 @@ Injected into every webpage. Responsibilities:
 ### 2. Background Service Worker (`src/background.ts` → `dist/background.js`)
 Handles all privileged operations:
 - **OAuth 2.0 + PKCE**: Full authentication flow using `chrome.identity`
-- **Token lifecycle**: `getValidToken()` auto-refreshes tokens expiring within 60 seconds
+- **Token lifecycle**: `@tidal-music/auth` stores and refreshes tokens; `getValidToken()` is a thin wrapper around it
 - **Tidal API**: All calls go through the typed `@tidal-music/api` client wrapper, which injects the Bearer token
 - **Context menu**: Creates "Search in Tidal" right-click menu for selected text
 - **Message routing**: Listens for messages from content script and results popup, dispatches to handler functions
@@ -77,7 +77,7 @@ Uses `https://openapi.tidal.com/v2/` (JSON:API format). Full reference: https://
 - `tracks?filter[id]=...&include=artists,albums` — search result track metadata hydration
 - `albums?filter[id]=...&include=coverArt` — album artwork hydration for hydrated search tracks
 - `playlists?filter[owners.id]=me` — list playlists owned by the authenticated user (returns full resources with `attributes.name`)
-- `userCollections/{userId}/relationships/tracks` — add to favorites
+- `userCollectionTracks/me/relationships/items` — list, add and remove favorites. Adds can return an error even when the track was saved, so the UI re-reads favorites before reporting a failure
 - `playlists/{playlistId}/relationships/items` — add to playlist
 
 OAuth tokens come from `https://auth.tidal.com/v1/oauth2/token`.
