@@ -51,3 +51,28 @@ describe('content.css asset URLs', () => {
     expect(rewritten).toContain(`chrome-extension://${chrome.runtime.id}/fonts/Geist-Variable.woff2`);
   });
 });
+
+describe('content.css track row hover', () => {
+  const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({
+    selectors: (match[1] ?? '').split(',').map((selector) => selector.trim()),
+    properties: (match[2] ?? '')
+      .split(';')
+      .map((declaration) => declaration.split(':')[0]?.trim() ?? '')
+      .filter(Boolean),
+  }));
+  const propertiesOf = (selector: string) =>
+    rules.filter((rule) => rule.selectors.includes(selector)).flatMap((rule) => rule.properties);
+
+  it('never transitions the row or its blurred artwork, which would repaint the blur while scrolling', () => {
+    expect(propertiesOf('.tidp-track::before')).toContain('filter');
+    for (const selector of ['.tidp-track', '.tidp-track::before', '.tidp-track::after']) {
+      expect(propertiesOf(selector), selector).not.toContain('transition');
+    }
+  });
+
+  it('only highlights the left border on row hover', () => {
+    expect(propertiesOf('.tidp-track:hover')).toEqual(['border-left-color']);
+    expect(propertiesOf('.tidp-track:hover::before')).toEqual([]);
+    expect(propertiesOf('.tidp-track:hover::after')).toEqual([]);
+  });
+});

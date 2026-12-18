@@ -85,6 +85,7 @@ The palette is neutral dark with a neon-violet interaction glow and separate sem
 
 - Inline panel rows use 40px album art; results popup rows use 44px album art.
 - Hover state pre-reserves the left border to avoid layout shift.
+- Row hover changes only the left border, with no transition. Never change or animate the blurred row artwork on hover; it re-rasterizes while scrolling.
 - Long titles, artists, and playlist names must clip or wrap safely without overlapping controls.
 - Album art uses 4px radius, subtle border, and a hover play overlay.
 - Track title and artist links should hover with color/underline only, without text glow or background wash.

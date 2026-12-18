@@ -462,11 +462,15 @@
   border-left: 2px solid transparent;
   overflow: hidden;
   background: rgba(255, 255, 255, 0.004);
-  transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
   animation: tidp-track-in 0.22s ease-out both;
   animation-delay: calc(var(--i, 0) * 35ms);
 }
 
+/*
+ * Rows pass under a resting cursor while the list scrolls, so :hover changes
+ * constantly. Keep the blurred artwork static: transitioning anything in the row's
+ * background re-rasterizes the blur every frame and makes scrolling stutter.
+ */
 .tidp-track::before {
   content: '';
   position: absolute;
@@ -479,7 +483,6 @@
   opacity: 0.22;
   pointer-events: none;
   transform: scale(1.05);
-  transition: opacity 0.18s ease, transform 0.18s ease, filter 0.18s ease;
 }
 
 .tidp-track::after {
@@ -496,25 +499,12 @@
     );
   opacity: 0.82;
   pointer-events: none;
-  transition: opacity 0.18s ease;
 }
 
 .tidp-track:last-child { border-bottom: none; }
 
 .tidp-track:hover {
   border-left-color: var(--accent);
-  background: rgba(192, 132, 255, 0.02);
-  box-shadow: inset 0 0 22px rgba(255, 255, 255, 0.018);
-}
-
-.tidp-track:hover::before {
-  filter: blur(17px) saturate(1.48) brightness(0.98);
-  opacity: 0.23;
-  transform: scale(1.09);
-}
-
-.tidp-track:hover::after {
-  opacity: 0.76;
 }
 
 @keyframes tidp-track-in {
@@ -1012,9 +1002,7 @@
       background 0.01ms linear;
   }
 
-  #tidl-panel::before,
-  .tidp-track::before,
-  .tidp-track::after {
+  #tidl-panel::before {
     transition: none;
   }
 }
