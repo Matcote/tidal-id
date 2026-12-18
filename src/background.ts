@@ -21,9 +21,9 @@ type TidalApiResult<T> = {
   response: Response;
 };
 type SearchDocument = components['schemas']['SearchResults_Multi_Resource_Data_Document'];
-type SearchRelationshipDocument = components['schemas']['SearchResults_Multi_Relationship_Data_Document'];
+type SearchRelationshipDocument = components['schemas']['SearchResults_Tracks_Multi_Relationship_Data_Document'];
 type SearchSuggestionsRelationshipDocument =
-  components['schemas']['SearchSuggestions_Multi_Relationship_Data_Document'];
+  components['schemas']['SearchSuggestions_DirectHits_Multi_Relationship_Data_Document'];
 type TracksDocument = components['schemas']['Tracks_Multi_Resource_Data_Document'];
 type AlbumsDocument = components['schemas']['Albums_Multi_Resource_Data_Document'];
 type PlaylistsDocument = components['schemas']['Playlists_Multi_Resource_Data_Document'];
