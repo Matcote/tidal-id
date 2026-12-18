@@ -3,42 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <title>tIDl — Search Results</title>
+  <link rel="stylesheet" href="../content.css" />
   <link rel="stylesheet" href="results.css" />
 </head>
-<body>
-  <header>
-    <span class="logo">tIDl</span>
-    <span class="query-arrow" aria-hidden="true">→</span>
-    <input id="query-input" class="query-input" type="text" placeholder="Search Tidal tracks…" aria-label="Search Tidal tracks" spellcheck="false" autocomplete="off" />
-  </header>
-
-  <div id="state-loading" class="state">
-    <div class="waveform"><span></span><span></span><span></span><span></span><span></span></div>
-    <p>Searching…</p>
-  </div>
-
-  <div id="state-empty" class="state hidden">
-    <p id="empty-message">No tracks found.</p>
-  </div>
-
-  <div id="state-error" class="state hidden">
-    <p id="error-message">Something went wrong.</p>
-    <div class="error-actions">
-      <button type="button" id="settings-btn" class="hidden">Open Settings</button>
-      <button type="button" id="retry-btn" class="hidden">Retry</button>
-    </div>
-  </div>
-
-  <ul id="results-list" class="hidden"></ul>
-
-  <div id="action-toast" class="action-toast hidden" role="status" aria-live="polite"></div>
-
-  <!-- Playlist picker dropdown (shared, repositioned on use) -->
-  <div id="playlist-picker" class="hidden">
-    <div class="picker-header">Add to playlist</div>
-    <ul id="playlist-list"></ul>
-  </div>
-
+<body class="tidp-page">
+  <main id="app"></main>
   <script src="results.js"></script>
 </body>
 </html>

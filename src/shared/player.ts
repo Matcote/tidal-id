@@ -65,9 +65,7 @@ function formatPreviewTitle(reason?: string): string {
   }
 }
 
-export function createPlayer(
-  prefix: string,
-): Player {
+export function createPlayer(): Player {
   let currentTrackId: string | null = null;
   let duration = 0;
   let progressInterval: ReturnType<typeof setInterval> | null = null;
@@ -84,37 +82,37 @@ export function createPlayer(
 
   function createScrubBar(): HTMLLIElement {
     const li = document.createElement('li');
-    li.className = `${prefix}-player-bar`;
+    li.className = 'tidp-player-bar';
 
     const row = document.createElement('div');
-    row.className = `${prefix}-player-row`;
+    row.className = 'tidp-player-row';
 
     const elapsed = document.createElement('span');
-    elapsed.className = `${prefix}-player-time`;
+    elapsed.className = 'tidp-player-time';
     elapsed.textContent = '0:00';
     elapsedEl = elapsed;
 
     const track = document.createElement('div');
-    track.className = `${prefix}-player-track`;
+    track.className = 'tidp-player-track';
 
     const fill = document.createElement('div');
-    fill.className = `${prefix}-player-fill`;
+    fill.className = 'tidp-player-fill';
     fillEl = fill;
 
     track.appendChild(fill);
 
     const total = document.createElement('span');
-    total.className = `${prefix}-player-time`;
+    total.className = 'tidp-player-time';
     total.textContent = '0:00';
     totalEl = total;
 
     const badge = document.createElement('span');
-    badge.className = `${prefix}-player-badge`;
+    badge.className = 'tidp-player-badge';
     badge.hidden = true;
     previewBadgeEl = badge;
 
     const stopBtn = document.createElement('button');
-    stopBtn.className = `${prefix}-player-stop`;
+    stopBtn.className = 'tidp-player-stop';
     stopBtn.setAttribute('aria-label', 'Stop');
     stopBtn.title = 'Stop preview';
     stopBtn.textContent = '×';
@@ -161,14 +159,14 @@ export function createPlayer(
       previewBadgeEl.hidden = true;
       previewBadgeEl.textContent = '';
       previewBadgeEl.removeAttribute('title');
-      scrubBar?.classList.remove(`${prefix}-player-preview`);
+      scrubBar?.classList.remove('tidp-player-preview');
       return;
     }
     const isThirtySec = duration > 0 && duration <= 31;
     previewBadgeEl.textContent = isThirtySec ? '30s preview' : 'Preview';
     previewBadgeEl.title = formatPreviewTitle(previewReason);
     previewBadgeEl.hidden = false;
-    scrubBar?.classList.add(`${prefix}-player-preview`);
+    scrubBar?.classList.add('tidp-player-preview');
   }
 
   // --- Progress ---
@@ -268,10 +266,10 @@ export function createPlayer(
     }
 
     // Update art indicators
-    if (currentArtEl) currentArtEl.classList.remove(`${prefix}-art-playing`);
-    const art = trackLi.querySelector<HTMLImageElement>(`.${prefix}-art`);
+    if (currentArtEl) currentArtEl.classList.remove('tidp-art-playing');
+    const art = trackLi.querySelector<HTMLImageElement>('.tidp-art');
     if (art) {
-      art.classList.add(`${prefix}-art-playing`);
+      art.classList.add('tidp-art-playing');
       currentArtEl = art;
     }
 
@@ -304,7 +302,7 @@ export function createPlayer(
     stopProgress();
     removeScrubBar();
     if (currentArtEl) {
-      currentArtEl.classList.remove(`${prefix}-art-playing`);
+      currentArtEl.classList.remove('tidp-art-playing');
       currentArtEl = null;
     }
     currentTrackId = null;

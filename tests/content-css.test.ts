@@ -5,19 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 
-vi.mock('@tidal-music/player', () => ({
-  bootstrap: vi.fn(),
-  setCredentialsProvider: vi.fn(),
-  setEventSender: vi.fn(),
-  load: vi.fn(),
-  play: vi.fn(),
-  pause: vi.fn(),
-  seek: vi.fn(),
-  reset: vi.fn().mockResolvedValue(undefined),
-  events: new EventTarget(),
-  getAssetPosition: vi.fn(() => 0),
-  getPlaybackState: vi.fn(() => 'IDLE'),
-}));
+vi.mock('@tidal-music/player', () => import('./setup/player-mock'));
 
 const css = fs.readFileSync('content.css', 'utf8');
 const EXTENSION_ORIGIN = 'chrome-extension://__MSG_@@extension_id__/';
@@ -74,5 +62,29 @@ describe('content.css track row hover', () => {
     expect(propertiesOf('.tidp-track:hover')).toEqual(['border-left-color']);
     expect(propertiesOf('.tidp-track:hover::before')).toEqual([]);
     expect(propertiesOf('.tidp-track:hover::after')).toEqual([]);
+  });
+});
+
+describe('content.css track links', () => {
+  it('keeps the no-wrap of the title and artist lines, which `all: initial` would reset', () => {
+    const linkRule = /\.tidp-link \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(linkRule).toContain('all: initial');
+    expect(linkRule).toContain('white-space: inherit');
+  });
+});
+
+describe('results window styles', () => {
+  it('loads the shared styles before its own overrides', () => {
+    const html = fs.readFileSync('results/results.html', 'utf8');
+    const sheets = [...html.matchAll(/rel="stylesheet" href="([^"]+)"/g)].map((match) => match[1]);
+    expect(sheets).toEqual(['../content.css', 'results.css']);
+  });
+
+  it('only overrides classes the shared styles define', () => {
+    const classesIn = (text: string) => new Set(text.match(/\.tidp-[a-z-]+/g));
+    const shared = classesIn(css);
+    for (const name of classesIn(fs.readFileSync('results/results.css', 'utf8'))) {
+      expect(shared.has(name), name).toBe(true);
+    }
   });
 });

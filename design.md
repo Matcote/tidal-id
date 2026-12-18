@@ -105,8 +105,8 @@ The palette is neutral dark with a neon-violet interaction glow and separate sem
 
 | File | Owns |
 | --- | --- |
-| `content.css` | Injected popup, inline panel, track list, playlist picker, player bar |
-| `results/results.css` | Standalone results popup |
+| `content.css` | Design tokens, injected popup, inline panel, and the search view shared with the results popup: track list, playlist picker, player bar |
+| `results/results.css` | Full-window layout overrides for the results popup, loaded after `content.css` |
 | `options/options.css` | Settings page |
 | `fonts/Geist-Variable.woff2` | Bundled Geist Sans font |
 

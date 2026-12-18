@@ -27,16 +27,14 @@ For daily development, prefer `npm run dev`; it reloads the extension and target
 
 ## Architecture
 
-The extension has three main execution contexts that communicate via Chrome runtime messages:
+The extension has three main execution contexts that communicate via Chrome runtime messages, plus a search UI shared by two of them:
 
 ### 1. Content Script (`src/content.ts` → `dist/content.js` + `content.css`)
 Injected into every webpage. Responsibilities:
 - Detects intentional text selections (distinguishes drag/double-click/triple-click from accidental stale selections)
 - Shows a floating popup button near selected text
-- Morphs the popup into a 400×540px inline search panel via CSS animation
-- Sends `search` and `getPlaylists` messages to the background worker
-- Sends `addFavorite` / `addToPlaylist` messages for track actions
-- Opens Tidal deep links (app protocol or web fallback) via `openTidalLink()`
+- Morphs the popup into a 400×337px inline search panel via CSS animation
+- Fills the panel with the shared search view and owns its placement and dismissal
 
 ### 2. Background Service Worker (`src/background.ts` → `dist/background.js`)
 Handles all privileged operations:
@@ -48,8 +46,14 @@ Handles all privileged operations:
 
 ### 3. Options Page + Results Popup (`src/options/options.ts`, `src/results/results.ts`)
 - `options/`: OAuth login UI, username display, toggle for selection popup behavior — stores settings in `chrome.storage.local`
-- `results/`: Standalone 500×620px search window launched by context menu (vs. the inline panel launched by text selection)
-- Shared utilities in `src/shared/`: `types.ts` (interfaces), `constants.ts` (API URLs and public client ID), `tracks.ts` (extractTracks, formatDuration), `utils.ts` (escapeHtml, openTidalLink)
+- `results/`: Standalone 500×620px search window launched by context menu (vs. the inline panel launched by text selection). A thin host for the shared search view
+
+### 4. Shared Search View (`src/shared/search-view.ts`)
+The whole search UI, used by both the inline panel and the results window. Change search behavior or markup here, once:
+- `search-view.ts`: markup, states (loading/results/empty/error), debounce, stale-response checks, favorites loading
+- `track-list.ts`: track rows, favorite toggle, playlist picker, toast; `player.ts`: preview playback and scrub bar
+- Styles live in `content.css` under `tidp-` class names. `results/results.css` loads after it and only holds full-window layout overrides
+- Other utilities in `src/shared/`: `types.ts` (interfaces), `constants.ts` (API URLs and public client ID), `tracks.ts` (extractTracks, formatDuration), `errors.ts` (friendly error messages), `utils.ts` (openTidalLink)
 
 ### Message Protocol
 Content script → background: `{ type: "SEARCH" | "GET_PLAYLISTS" | "ADD_FAVORITE" | "REMOVE_FAVORITE" | "ADD_TO_PLAYLIST" | "GET_FAVORITES" | "OPEN_OPTIONS", ... }` (typed as `ExtensionMessage` discriminated union in `src/shared/types.ts`)
