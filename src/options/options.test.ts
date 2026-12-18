@@ -3,11 +3,18 @@
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 
+import { seedLocalStorage, getLocalStore } from '../../tests/setup/chrome-mocks';
+
+const mockInitAuth = vi.fn().mockResolvedValue(undefined);
+const mockGetCredentials = vi.fn().mockResolvedValue({ token: '' });
+const mockLogoutAuth = vi.fn();
+
 vi.mock('../shared/auth', () => ({
+  initAuth: mockInitAuth,
   startLogin: vi.fn(),
   completeLogin: vi.fn(),
-  logoutAuth: vi.fn(),
-  credentialsProvider: { getCredentials: vi.fn().mockResolvedValue({ token: '' }) },
+  logoutAuth: mockLogoutAuth,
+  credentialsProvider: { getCredentials: mockGetCredentials },
 }));
 
 import type {
@@ -113,5 +120,91 @@ describe('decodeTidalJwtPayload', () => {
 
   it('returns null for malformed tokens', () => {
     expect(decodeTidalJwtPayload('not-a-jwt')).toBeNull();
+  });
+});
+
+describe('init and disconnect', () => {
+  async function loadFreshOptions() {
+    vi.resetModules();
+    document.body.innerHTML = HTML;
+    await import('./options');
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  }
+
+  beforeEach(() => {
+    mockInitAuth.mockReset().mockResolvedValue(undefined);
+    mockGetCredentials.mockReset().mockResolvedValue({ token: '' });
+    mockLogoutAuth.mockReset();
+  });
+
+  it('stays disconnected when tidalUsername exists but credentials have no token', async () => {
+    seedLocalStorage({ tidalUsername: 'Stale User', selectionPopup: false });
+    mockGetCredentials.mockResolvedValue({ token: '' });
+
+    await loadFreshOptions();
+
+    expect(mockInitAuth).toHaveBeenCalledTimes(1);
+    expect(mockGetCredentials).toHaveBeenCalledTimes(1);
+    expect(document.getElementById('status-connected')?.classList.contains('hidden')).toBe(true);
+    expect(document.getElementById('status-disconnected')?.classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('connect-btn')?.classList.contains('hidden')).toBe(false);
+    expect((document.getElementById('selection-popup-toggle') as HTMLInputElement).checked).toBe(false);
+  });
+
+  it('stays disconnected when initAuth or getCredentials throws', async () => {
+    seedLocalStorage({ tidalUsername: 'Stale User' });
+    mockInitAuth.mockRejectedValue(new Error('auth init error'));
+
+    await loadFreshOptions();
+
+    expect(document.getElementById('status-connected')?.classList.contains('hidden')).toBe(true);
+    expect(document.getElementById('status-disconnected')?.classList.contains('hidden')).toBe(false);
+  });
+
+  it('shows connected when tidalUsername exists and credentials return a valid token', async () => {
+    seedLocalStorage({ tidalUsername: 'Matcote' });
+    mockGetCredentials.mockResolvedValue({ token: 'valid-token' });
+
+    await loadFreshOptions();
+
+    expect(mockInitAuth).toHaveBeenCalledTimes(1);
+    expect(mockGetCredentials).toHaveBeenCalledTimes(1);
+    expect(document.getElementById('status-connected')?.classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('status-disconnected')?.classList.contains('hidden')).toBe(true);
+    expect(document.getElementById('username')?.textContent).toBe('Matcote');
+  });
+
+  it('removes playlistsCache and playlistsLastFetched on disconnect', async () => {
+    seedLocalStorage({
+      tidalUsername: 'Matcote',
+      accessToken: 'tok',
+      refreshToken: 'ref',
+      expiresAt: 123,
+      countryCode: 'CA',
+      userId: 'u1',
+      favoritedTrackIds: ['t1'],
+      favoritesLastFetched: 456,
+      playlistsCache: [{ id: 'pl-1', type: 'playlists' }],
+      playlistsLastFetched: 789,
+    });
+    mockGetCredentials.mockResolvedValue({ token: 'valid-token' });
+
+    await loadFreshOptions();
+
+    document.getElementById('disconnect')!.click();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const store = getLocalStore();
+    expect(mockLogoutAuth).toHaveBeenCalledTimes(1);
+    expect(store['playlistsCache']).toBeUndefined();
+    expect(store['playlistsLastFetched']).toBeUndefined();
+    expect(store['tidalUsername']).toBeUndefined();
+    expect(store['favoritedTrackIds']).toBeUndefined();
+    expect(store['favoritesLastFetched']).toBeUndefined();
+    expect(document.getElementById('status-connected')?.classList.contains('hidden')).toBe(true);
+    expect(document.getElementById('status-disconnected')?.classList.contains('hidden')).toBe(false);
   });
 });

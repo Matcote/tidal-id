@@ -307,4 +307,155 @@ describe('createPlayer', () => {
     expect(received).toHaveLength(1);
     expect(received[0]).toEqual({ trackId: 'track-1', state: 'IDLE' });
   });
+
+  it('catches load() errors and resets UI state cleanly', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mockLoad.mockRejectedValueOnce(new Error('DRM error'));
+
+    const player = createPlayer('test');
+    const li = makeTrackLi('track-1');
+    container.appendChild(li);
+
+    const received: { trackId: string | null; state: string }[] = [];
+    const listener = ((e: CustomEvent) => {
+      received.push(e.detail);
+    }) as EventListener;
+    document.addEventListener('tidl-playback-state', listener);
+
+    await expect(player.play('track-1', li)).resolves.toBeUndefined();
+
+    document.removeEventListener('tidl-playback-state', listener);
+    expect(player.getCurrentTrackId()).toBeNull();
+    expect(container.querySelector('.test-player-bar')).toBeNull();
+    expect(li.querySelector('.test-art')?.classList.contains('test-art-playing')).toBe(false);
+    expect(mockPlay).not.toHaveBeenCalled();
+    expect(received).toContainEqual({ trackId: 'track-1', state: 'IDLE' });
+    warnSpy.mockRestore();
+  });
+
+  it('catches sdkPlay() errors on initial play and resets UI state cleanly', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mockPlay.mockRejectedValueOnce(new Error('Autoplay blocked'));
+
+    const player = createPlayer('test');
+    const li = makeTrackLi('track-1');
+    container.appendChild(li);
+
+    await expect(player.play('track-1', li)).resolves.toBeUndefined();
+
+    expect(player.getCurrentTrackId()).toBeNull();
+    expect(container.querySelector('.test-player-bar')).toBeNull();
+    expect(li.querySelector('.test-art')?.classList.contains('test-art-playing')).toBe(false);
+    warnSpy.mockRestore();
+  });
+
+  it('catches sdkPlay() errors on resume and resets UI state cleanly', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const player = createPlayer('test');
+    const li = makeTrackLi('track-1');
+    container.appendChild(li);
+
+    await player.play('track-1', li);
+    mockGetPlaybackState.mockReturnValue('NOT_PLAYING');
+    mockPlay.mockRejectedValueOnce(new Error('Resume failed'));
+
+    await expect(player.play('track-1', li)).resolves.toBeUndefined();
+
+    expect(player.getCurrentTrackId()).toBeNull();
+    expect(container.querySelector('.test-player-bar')).toBeNull();
+    warnSpy.mockRestore();
+  });
+
+  it('ignores stale track A when track B is clicked while track A awaits getCredentials', async () => {
+    let resolveCredsA!: (v: unknown) => void;
+    const credsA = new Promise((res) => { resolveCredsA = res; });
+
+    mockGetCredentials
+      .mockReturnValueOnce(credsA)
+      .mockResolvedValueOnce({
+        token: 'token-b',
+        clientId: 'test-client',
+        userId: 'test-user',
+        requestedScopes: [],
+      });
+
+    const player = createPlayer('test');
+    const liA = makeTrackLi('track-a');
+    const liB = makeTrackLi('track-b');
+    container.append(liA, liB);
+
+    const playA = player.play('track-a', liA);
+    // Let track A advance past ensureInitialized() into getCredentials()
+    await Promise.resolve();
+    const playB = player.play('track-b', liB);
+    await playB;
+
+    // Now stale credentials for track A resolve
+    resolveCredsA({
+      token: 'token-a',
+      clientId: 'test-client',
+      userId: 'test-user',
+      requestedScopes: [],
+    });
+    await playA;
+
+    expect(player.getCurrentTrackId()).toBe('track-b');
+    expect(mockLoad).toHaveBeenCalledTimes(1);
+    expect(mockLoad).toHaveBeenCalledWith(expect.objectContaining({ productId: 'track-b' }));
+    expect(liB.nextElementSibling?.classList.contains('test-player-bar')).toBe(true);
+    expect(liA.querySelector('.test-art')?.classList.contains('test-art-playing')).toBe(false);
+    expect(liB.querySelector('.test-art')?.classList.contains('test-art-playing')).toBe(true);
+  });
+
+  it('ignores stale track A load() resolution and rejection after track B starts', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let rejectLoadA!: (err: unknown) => void;
+    const loadA = new Promise<void>((_, rej) => { rejectLoadA = rej; });
+
+    mockLoad
+      .mockReturnValueOnce(loadA)
+      .mockResolvedValueOnce(undefined);
+
+    const player = createPlayer('test');
+    const liA = makeTrackLi('track-a');
+    const liB = makeTrackLi('track-b');
+    container.append(liA, liB);
+
+    const playA = player.play('track-a', liA);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const playB = player.play('track-b', liB);
+    await playB;
+
+    // Stale load A rejects after track B is already active
+    rejectLoadA(new Error('Network abort'));
+    await playA;
+
+    expect(player.getCurrentTrackId()).toBe('track-b');
+    expect(liB.nextElementSibling?.classList.contains('test-player-bar')).toBe(true);
+    expect(mockPlay).toHaveBeenCalledTimes(1);
+    warnSpy.mockRestore();
+  });
+
+  it('cancels pending load() when stop() is called before load resolves', async () => {
+    let resolveLoad!: () => void;
+    const pendingLoad = new Promise<void>((res) => { resolveLoad = res; });
+    mockLoad.mockReturnValueOnce(pendingLoad);
+
+    const player = createPlayer('test');
+    const li = makeTrackLi('track-1');
+    container.appendChild(li);
+
+    const playPromise = player.play('track-1', li);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    player.stop();
+    resolveLoad();
+    await playPromise;
+
+    expect(player.getCurrentTrackId()).toBeNull();
+    expect(mockPlay).not.toHaveBeenCalled();
+  });
 });

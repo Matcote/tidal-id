@@ -2,6 +2,7 @@
 // Shows a floating "Search Tidal" button when text is selected,
 // then morphs it into an inline search panel.
 
+import { MAX_QUERY_LENGTH } from './shared/constants';
 import { extractTracks } from './shared/tracks';
 import {
   bindTidalLinkDelegation,
@@ -20,13 +21,15 @@ import type { Track, SearchResponse, FavoritesResponse } from './shared/types';
 let tidalPopupBtn: HTMLButtonElement | null = null;
 let tidalPanel: HTMLDivElement | null = null;
 let player: Player | null = null;
+let playbackStateListener: EventListener | null = null;
+let popupTimer: ReturnType<typeof setTimeout> | null = null;
+let searchSeq = 0;
 
 // Playlist picker lives on document.documentElement so position:fixed isn't clipped by
-// the panel's CSS transform.
+// the panel's CSS transform. It is lazily mounted on first open.
 const plPicker = document.createElement('div');
 plPicker.className = 'tidp-pl-picker tidp-hidden';
 plPicker.innerHTML = '<div class="tidp-pl-header">Add to playlist</div><ul class="tidp-pl-list"></ul>';
-document.documentElement.appendChild(plPicker);
 const plPickerList = plPicker.querySelector('.tidp-pl-list') as HTMLElement;
 
 const inlinePlaylistPicker = createPlaylistPicker({
@@ -141,7 +144,15 @@ function reloadPageForDevBuild(useContentFallback: boolean): void {
 
 // ─── Cleanup ──────────────────────────────────────────────────────────────────
 
+function clearPopupTimer(): void {
+  if (popupTimer !== null) {
+    clearTimeout(popupTimer);
+    popupTimer = null;
+  }
+}
+
 function removePopup(): void {
+  clearPopupTimer();
   if (tidalPopupBtn) {
     tidalPopupBtn.remove();
     tidalPopupBtn = null;
@@ -149,6 +160,11 @@ function removePopup(): void {
 }
 
 function removePanel(): void {
+  searchSeq++;
+  if (playbackStateListener) {
+    document.removeEventListener('tidl-playback-state', playbackStateListener);
+    playbackStateListener = null;
+  }
   if (player) {
     player.destroy();
     player = null;
@@ -164,12 +180,16 @@ function removePanel(): void {
 
 export function isEditableTarget(el: Element | null): boolean {
   if (!el) return false;
-  return (
+  if (
     el instanceof HTMLInputElement ||
     el instanceof HTMLTextAreaElement ||
-    el instanceof HTMLSelectElement ||
-    (el instanceof HTMLElement && el.contentEditable === 'true')
-  );
+    el instanceof HTMLSelectElement
+  ) {
+    return true;
+  }
+  if (!(el instanceof HTMLElement)) return false;
+  if (typeof el.isContentEditable === 'boolean') return el.isContentEditable;
+  return el.contentEditable === 'true';
 }
 
 // Track whether the user is intentionally selecting text (drag, double-click,
@@ -178,6 +198,7 @@ let selectionIntent = false;
 let mousedownPos: { x: number; y: number } | null = null;
 
 document.addEventListener('mousedown', (e) => {
+  clearPopupTimer();
   selectionIntent = false;
   mousedownPos = { x: e.clientX, y: e.clientY };
 
@@ -208,7 +229,10 @@ document.addEventListener('mouseup', (e) => {
   // triple-click's full-line selection.
   const delay = e.detail === 2 ? 200 : 0;
 
-  setTimeout(async () => {
+  clearPopupTimer();
+  popupTimer = setTimeout(async () => {
+    popupTimer = null;
+
     let selectionPopup = true;
     try {
       ({ selectionPopup = true } = await chrome.storage.local.get('selectionPopup') as { selectionPopup?: boolean });
@@ -217,7 +241,7 @@ document.addEventListener('mouseup', (e) => {
 
     const sel = window.getSelection();
     const text = sel?.toString().trim();
-    if (!sel || !text || text.length < 2) {
+    if (!sel || !text || text.length < 2 || text.length > MAX_QUERY_LENGTH) {
       removePopup();
       return;
     }
@@ -359,10 +383,11 @@ function openSearchPanel(
 
   player = createPlayer('tidp');
 
-  document.addEventListener('tidl-playback-state', ((e: CustomEvent<{ trackId: string | null; state: string }>) => {
+  playbackStateListener = ((e: CustomEvent<{ trackId: string | null; state: string }>) => {
     if (!tidalPanel) return;
     syncPlaybackIcons(tidalPanel, INLINE_TRACK_LIST_CLASSES.artOverlay, e.detail.trackId, e.detail.state);
-  }) as EventListener);
+  }) as EventListener;
+  document.addEventListener('tidl-playback-state', playbackStateListener);
 
   tidalPanel.querySelector('.tidp-close')!.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -372,12 +397,13 @@ function openSearchPanel(
   // Debounced re-search when the user edits the query
   let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   const queryInput = tidalPanel.querySelector<HTMLInputElement>('.tidp-query')!;
+  queryInput.maxLength = MAX_QUERY_LENGTH;
   queryInput.value = query;
   queryInput.addEventListener('input', () => {
     if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
     searchDebounceTimer = setTimeout(() => {
       const newQuery = queryInput.value.trim();
-      if (!tidalPanel || newQuery.length < 2) return;
+      if (!tidalPanel || newQuery.length < 2 || newQuery.length > MAX_QUERY_LENGTH) return;
       const bodyEl = tidalPanel.querySelector<HTMLElement>('.tidp-body')!;
       const overlay = tidalPanel.querySelector<HTMLElement>('.tidp-body-overlay')!;
       // Lock current height so panel doesn't shrink while searching
@@ -436,12 +462,16 @@ function setPanelAura(artUrl: string | null): void {
 }
 
 async function doSearch(query: string, bodyEl?: HTMLElement, overlay?: HTMLElement): Promise<void> {
+  const seq = ++searchSeq;
   let searchResult: SearchResponse;
   try {
     searchResult = await chrome.runtime.sendMessage({ type: 'SEARCH', query }) as SearchResponse;
-  } catch { removePanel(); return; }
+  } catch {
+    if (seq === searchSeq) removePanel();
+    return;
+  }
 
-  if (!tidalPanel) return; // closed while searching
+  if (!tidalPanel || seq !== searchSeq) return; // closed or superseded while searching
 
   const loading = tidalPanel.querySelector('.tidp-loading')!;
   const results = tidalPanel.querySelector<HTMLUListElement>('.tidp-results')!;
@@ -479,7 +509,7 @@ async function doSearch(query: string, bodyEl?: HTMLElement, overlay?: HTMLEleme
   // Fetch favorites in background and update hearts when ready
   (chrome.runtime.sendMessage({ type: 'GET_FAVORITES' }) as Promise<FavoritesResponse>)
     .then(favResult => {
-      if (!tidalPanel) return;
+      if (!tidalPanel || seq !== searchSeq) return;
       const favIds = new Set(favResult.trackIds ?? []);
       markFavoritedButtons(results, INLINE_TRACK_LIST_CLASSES, favIds);
     })

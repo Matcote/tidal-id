@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // Mock @tidal-music/player to prevent SDK side effects (localStorage, network requests)
 vi.mock('@tidal-music/player', () => ({
@@ -19,6 +19,71 @@ vi.mock('@tidal-music/player', () => ({
 }));
 
 import { toggleFavoriteInline, togglePlaylistPickerInline, isEditableTarget, renderTracks } from '../src/content';
+import { MAX_QUERY_LENGTH } from '../src/shared/constants';
+import type { SearchResponse } from '../src/shared/types';
+
+const plPickerMountedAtLoad = document.documentElement.querySelector('.tidp-pl-picker') !== null;
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function mockSelection(text: string): void {
+  const rect = {
+    left: 100,
+    right: 220,
+    top: 100,
+    bottom: 120,
+    width: 120,
+    height: 20,
+    x: 100,
+    y: 100,
+    toJSON: () => {},
+  } as DOMRect;
+  const range = { getBoundingClientRect: () => rect } as unknown as Range;
+  vi.spyOn(window, 'getSelection').mockReturnValue({
+    toString: () => text,
+    getRangeAt: () => range,
+  } as unknown as Selection);
+}
+
+function makeSearchResponse(trackId: string, title: string): SearchResponse {
+  return {
+    data: {
+      id: `search-${trackId}`,
+      type: 'searchResults',
+      relationships: {
+        tracks: { data: [{ id: trackId, type: 'tracks' }] },
+      },
+    },
+    included: [
+      {
+        id: trackId,
+        type: 'tracks',
+        attributes: { title, duration: 'PT3M0S' },
+        relationships: { artists: { data: [] }, albums: { data: [] } },
+      },
+    ],
+  };
+}
+
+function triggerSelection(text: string, detail = 2): void {
+  mockSelection(text);
+  document.dispatchEvent(new MouseEvent('mousedown', { detail, clientX: 10, clientY: 10, bubbles: true }));
+  document.dispatchEvent(new MouseEvent('mouseup', { detail, clientX: 10, clientY: 10, bubbles: true }));
+}
+
+async function flushPromises(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+}
 
 // panelPlaylists and tidalPanel are module-level in content.ts.
 // We test the exported functions directly, providing a panel fixture.
@@ -46,6 +111,14 @@ function makeButton(): HTMLButtonElement {
 
 beforeEach(() => {
   document.body.innerHTML = '';
+  document.documentElement.querySelector('.tidp-pl-picker')?.remove();
+  vi.useRealTimers();
+});
+
+afterEach(() => {
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe('toggleFavoriteInline', () => {
@@ -126,6 +199,22 @@ describe('isEditableTarget', () => {
     div.contentEditable = 'true';
     expect(isEditableTarget(div)).toBe(true);
   });
+  it('returns true for child node when isContentEditable is true', () => {
+    const host = document.createElement('div');
+    host.contentEditable = 'true';
+    const child = document.createElement('span');
+    Object.defineProperty(child, 'isContentEditable', { value: true, configurable: true });
+    host.appendChild(child);
+    expect(isEditableTarget(child)).toBe(true);
+  });
+  it('returns false when isContentEditable is explicitly false inside contenteditable parent', () => {
+    const host = document.createElement('div');
+    host.contentEditable = 'true';
+    const child = document.createElement('span');
+    Object.defineProperty(child, 'isContentEditable', { value: false, configurable: true });
+    host.appendChild(child);
+    expect(isEditableTarget(child)).toBe(false);
+  });
   it('returns false for a normal div', () => {
     expect(isEditableTarget(document.createElement('div'))).toBe(false);
   });
@@ -170,5 +259,147 @@ describe('renderTracks security', () => {
       'https://tidal.com/track/123%22%3E%3Cimg%20src%3Dx%20onerror%3Dalert(1)%3E',
     );
     expect(list.querySelector<HTMLImageElement>('.tidp-art')!.src).toContain('data:image/svg+xml');
+  });
+});
+
+describe('lazy-mounted playlist picker', () => {
+  it('does not append plPicker to documentElement at script load', () => {
+    expect(plPickerMountedAtLoad).toBe(false);
+  });
+});
+
+describe('selection popup timer and length handling', () => {
+  it('cancels pending double-click popup timer on mousedown', async () => {
+    vi.useFakeTimers();
+    (chrome.storage.local.get as ReturnType<typeof vi.fn>).mockResolvedValue({ selectionPopup: true });
+
+    triggerSelection('Daft Punk', 2);
+    // Click elsewhere before the 200ms double-click delay expires
+    document.dispatchEvent(new MouseEvent('mousedown', { detail: 1, clientX: 50, clientY: 50, bubbles: true }));
+
+    await vi.advanceTimersByTimeAsync(250);
+    expect(document.getElementById('tidl-popup')).toBeNull();
+  });
+
+  it('cancels pending double-click popup timer on Escape', async () => {
+    vi.useFakeTimers();
+    (chrome.storage.local.get as ReturnType<typeof vi.fn>).mockResolvedValue({ selectionPopup: true });
+
+    triggerSelection('Daft Punk', 2);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+
+    await vi.advanceTimersByTimeAsync(250);
+    expect(document.getElementById('tidl-popup')).toBeNull();
+  });
+
+  it('suppresses popup for selections exceeding MAX_QUERY_LENGTH', async () => {
+    vi.useFakeTimers();
+    (chrome.storage.local.get as ReturnType<typeof vi.fn>).mockResolvedValue({ selectionPopup: true });
+
+    triggerSelection('a'.repeat(MAX_QUERY_LENGTH + 1), 3);
+    await vi.advanceTimersByTimeAsync(10);
+
+    expect(document.getElementById('tidl-popup')).toBeNull();
+  });
+
+  it('shows popup for selections at exactly MAX_QUERY_LENGTH', async () => {
+    vi.useFakeTimers();
+    (chrome.storage.local.get as ReturnType<typeof vi.fn>).mockResolvedValue({ selectionPopup: true });
+
+    triggerSelection('a'.repeat(MAX_QUERY_LENGTH), 3);
+    await vi.advanceTimersByTimeAsync(10);
+
+    expect(document.getElementById('tidl-popup')).not.toBeNull();
+  });
+});
+
+describe('search panel listeners and race conditions', () => {
+  it('removes tidl-playback-state listener when panel closes', async () => {
+    vi.useFakeTimers();
+    (chrome.storage.local.get as ReturnType<typeof vi.fn>).mockResolvedValue({ selectionPopup: true });
+    (chrome.runtime.sendMessage as ReturnType<typeof vi.fn>).mockImplementation((msg: { type: string }) => {
+      if (msg.type === 'SEARCH') return Promise.resolve({ data: [], included: [] });
+      return Promise.resolve({ trackIds: [] });
+    });
+
+    const addSpy = vi.spyOn(document, 'addEventListener');
+    const removeSpy = vi.spyOn(document, 'removeEventListener');
+
+    triggerSelection('Radiohead', 3);
+    await vi.advanceTimersByTimeAsync(10);
+    document.getElementById('tidl-popup')!.click();
+    await flushPromises();
+
+    const added = addSpy.mock.calls.find(([type]) => type === 'tidl-playback-state')?.[1];
+    expect(added).toBeDefined();
+
+    document.querySelector<HTMLButtonElement>('.tidp-close')!.click();
+    expect(removeSpy).toHaveBeenCalledWith('tidl-playback-state', added);
+  });
+
+  it('ignores stale SEARCH and GET_FAVORITES responses from superseded queries', async () => {
+    vi.useFakeTimers();
+    (chrome.storage.local.get as ReturnType<typeof vi.fn>).mockResolvedValue({ selectionPopup: true });
+
+    const search1 = deferred<SearchResponse>();
+    const search2 = deferred<SearchResponse>();
+    const fav1 = deferred<{ trackIds: string[] }>();
+    const fav2 = deferred<{ trackIds: string[] }>();
+
+    let searchCalls = 0;
+    let favCalls = 0;
+    (chrome.runtime.sendMessage as ReturnType<typeof vi.fn>).mockImplementation((msg: { type: string }) => {
+      if (msg.type === 'SEARCH') return ++searchCalls === 1 ? search1.promise : search2.promise;
+      if (msg.type === 'GET_FAVORITES') return ++favCalls === 1 ? fav1.promise : fav2.promise;
+      return Promise.resolve({ ok: true });
+    });
+
+    // Open panel -> triggers search #1
+    triggerSelection('First query', 3);
+    await vi.advanceTimersByTimeAsync(10);
+    document.getElementById('tidl-popup')!.click();
+
+    // Edit query -> triggers search #2 after 500ms debounce
+    const input = document.querySelector<HTMLInputElement>('.tidp-query')!;
+    input.value = 'Second query';
+    input.dispatchEvent(new Event('input'));
+    await vi.advanceTimersByTimeAsync(500);
+
+    // Search #2 resolves first
+    search2.resolve(makeSearchResponse('track-new', 'New Track'));
+    await flushPromises();
+    expect(document.querySelector('.tidp-results')?.textContent).toContain('New Track');
+
+    // Stale search #1 resolves later — must NOT overwrite search #2 results
+    search1.resolve(makeSearchResponse('track-old', 'Old Track'));
+    await flushPromises();
+    expect(document.querySelector('.tidp-results')?.textContent).toContain('New Track');
+    expect(document.querySelector('.tidp-results')?.textContent).not.toContain('Old Track');
+
+    // Also test stale GET_FAVORITES: trigger search #3 while fav #2 is still pending
+    const search3 = deferred<SearchResponse>();
+    const fav3 = deferred<{ trackIds: string[] }>();
+    (chrome.runtime.sendMessage as ReturnType<typeof vi.fn>).mockImplementation((msg: { type: string }) => {
+      if (msg.type === 'SEARCH') return search3.promise;
+      if (msg.type === 'GET_FAVORITES') return fav3.promise;
+      return Promise.resolve({ ok: true });
+    });
+
+    input.value = 'Third query';
+    input.dispatchEvent(new Event('input'));
+    await vi.advanceTimersByTimeAsync(500);
+
+    search3.resolve(makeSearchResponse('track-new', 'Third Track'));
+    await flushPromises();
+
+    // Stale fav #2 resolves with track-new favorited — must NOT mark track-new on search #3
+    fav2.resolve({ trackIds: ['track-new'] });
+    await flushPromises();
+    expect(document.querySelector('.tidp-btn-fav')?.classList.contains('favorited')).toBe(false);
+
+    // Current fav #3 resolves with track-new not favorited
+    fav3.resolve({ trackIds: [] });
+    await flushPromises();
+    expect(document.querySelector('.tidp-btn-fav')?.classList.contains('favorited')).toBe(false);
   });
 });

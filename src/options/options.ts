@@ -1,6 +1,6 @@
 // tIDl — Options Page
 
-import { startLogin, completeLogin, logoutAuth, credentialsProvider } from '../shared/auth';
+import { initAuth, startLogin, completeLogin, logoutAuth, credentialsProvider } from '../shared/auth';
 
 interface TidalJwtPayload {
   firstName?: string;
@@ -28,8 +28,21 @@ async function init(): Promise<void> {
     selectionPopup?: boolean;
   };
   const { tidalUsername, selectionPopup = true } = stored;
-  if (tidalUsername) showConnected(tidalUsername);
   selectionPopupToggle.checked = selectionPopup;
+
+  if (!tidalUsername) return;
+
+  try {
+    await initAuth();
+    const creds = await credentialsProvider.getCredentials();
+    if (creds.token) {
+      showConnected(tidalUsername);
+    } else {
+      showDisconnected();
+    }
+  } catch {
+    showDisconnected();
+  }
 }
 
 selectionPopupToggle.addEventListener('change', () => {
@@ -160,10 +173,19 @@ connectBtn.addEventListener('click', async () => {
 
 disconnectBtn.addEventListener('click', async () => {
   logoutAuth();
-  await chrome.storage.local.remove(['accessToken', 'refreshToken', 'expiresAt', 'tidalUsername', 'countryCode', 'userId', 'favoritedTrackIds', 'favoritesLastFetched']);
-  statusConnected.classList.add('hidden');
-  statusDisconnected.classList.remove('hidden');
-  connectBtn.classList.remove('hidden');
+  await chrome.storage.local.remove([
+    'accessToken',
+    'refreshToken',
+    'expiresAt',
+    'tidalUsername',
+    'countryCode',
+    'userId',
+    'favoritedTrackIds',
+    'favoritesLastFetched',
+    'playlistsCache',
+    'playlistsLastFetched',
+  ]);
+  showDisconnected();
   showMessage('Disconnected from Tidal.');
 });
 
@@ -258,6 +280,12 @@ function showConnected(name: string): void {
   statusConnected.classList.remove('hidden');
   statusDisconnected.classList.add('hidden');
   connectBtn.classList.add('hidden');
+}
+
+function showDisconnected(): void {
+  statusConnected.classList.add('hidden');
+  statusDisconnected.classList.remove('hidden');
+  connectBtn.classList.remove('hidden');
 }
 
 function showMessage(text: string, isError = false): void {

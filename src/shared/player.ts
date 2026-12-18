@@ -66,6 +66,7 @@ export function createPlayer(
   let totalEl: HTMLSpanElement | null = null;
   let currentArtEl: HTMLImageElement | null = null;
   let destroyed = false;
+  let loadSeq = 0;
 
   // --- Scrub bar DOM ---
 
@@ -198,20 +199,37 @@ export function createPlayer(
 
     // Toggle pause/resume if same track
     if (currentTrackId === trackId) {
+      const resumeSeq = ++loadSeq;
       const state = getPlaybackState();
       if (state === 'PLAYING') {
         sdkPause();
       } else {
-        await sdkPlay();
+        try {
+          await sdkPlay();
+        } catch (err) {
+          console.warn('[tidl] Playback resume failed:', err);
+          if (!destroyed && resumeSeq === loadSeq && currentTrackId === trackId) {
+            stop();
+          }
+        }
       }
       return;
     }
 
-    await ensureInitialized();
+    const seq = ++loadSeq;
 
-    // Verify we have a valid token before proceeding
-    const creds = await credentialsProvider.getCredentials();
-    if (!creds.token) return;
+    try {
+      await ensureInitialized();
+      if (destroyed || seq !== loadSeq) return;
+
+      // Verify we have a valid token before proceeding
+      const creds = await credentialsProvider.getCredentials();
+      if (destroyed || seq !== loadSeq) return;
+      if (!creds.token) return;
+    } catch (err) {
+      console.warn('[tidl] Player init failed:', err);
+      return;
+    }
 
     // Update art indicators
     if (currentArtEl) currentArtEl.classList.remove(`${prefix}-art-playing`);
@@ -225,17 +243,27 @@ export function createPlayer(
     duration = 0;
     insertScrubBar(trackLi);
 
-    await load({
-      productId: trackId,
-      productType: 'track',
-      sourceId: 'tidl-extension',
-      sourceType: 'SEARCH',
-    });
+    try {
+      await load({
+        productId: trackId,
+        productType: 'track',
+        sourceId: 'tidl-extension',
+        sourceType: 'SEARCH',
+      });
 
-    await sdkPlay();
+      if (destroyed || seq !== loadSeq) return;
+
+      await sdkPlay();
+    } catch (err) {
+      console.warn('[tidl] Playback failed:', err);
+      if (!destroyed && seq === loadSeq) {
+        stop();
+      }
+    }
   }
 
   function stop(): void {
+    loadSeq++;
     const stoppedTrackId = currentTrackId;
     stopProgress();
     removeScrubBar();

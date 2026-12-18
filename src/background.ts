@@ -3,7 +3,7 @@
 
 import { createAPIClient } from '@tidal-music/api';
 import type { components, RetryOptions } from '@tidal-music/api';
-import { TIDAL_API_BASE } from './shared/constants';
+import { MAX_QUERY_LENGTH, TIDAL_API_BASE } from './shared/constants';
 import { initAuth, credentialsProvider } from './shared/auth';
 import type {
   ExtensionMessage,
@@ -32,7 +32,6 @@ type RelationshipItemsDocument =
   components['schemas']['UserCollectionTracks_Items_Multi_Relationship_Data_Document'];
 
 let apiClient: TidalApiClient | null = null;
-const MAX_QUERY_LENGTH = 256;
 const TIDAL_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const TRACK_HYDRATION_INCLUDE = ['artists', 'albums'];
 const ALBUM_ART_INCLUDE = ['coverArt'];
