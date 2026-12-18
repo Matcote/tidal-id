@@ -59,6 +59,11 @@ describe('validateExtensionMessage', () => {
     expect(result).toEqual({ ok: false, error: 'Invalid playlist id' });
   });
 
+  it('rejects unknown message types', () => {
+    const result = bg.validateExtensionMessage({ type: 'OPEN_RESULTS', query: 'aphex twin' });
+    expect(result).toEqual({ ok: false, error: 'Invalid message type' });
+  });
+
   it('accepts OPEN_OPTIONS messages', () => {
     expect(bg.validateExtensionMessage({ type: 'OPEN_OPTIONS' })).toEqual({
       ok: true,
@@ -432,25 +437,8 @@ describe('handleGetPlaylists', () => {
     vi.useRealTimers();
   });
 
-  it('returns cached playlists without hitting the network when fresh', async () => {
-    const cached = [{ id: 'cached-pl', type: 'playlists', attributes: { name: 'Cached' } }];
-    seedLocalStorage({
-      playlistsCache: cached,
-      playlistsLastFetched: Date.now(),
-    });
-
-    const fetchSpy = vi.spyOn(globalThis, 'fetch');
-    const result = await bg.handleGetPlaylists();
-
-    expect(result.data).toEqual(cached);
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
-
-  it('force refresh bypasses the playlist cache', async () => {
-    seedLocalStorage({
-      playlistsCache: [{ id: 'cached-pl', type: 'playlists' }],
-      playlistsLastFetched: Date.now(),
-    });
+  it('always fetches and replaces the cached playlists', async () => {
+    seedLocalStorage({ playlistsCache: [{ id: 'cached-pl', type: 'playlists' }] });
 
     server.use(
       http.get(`${TIDAL_API_BASE}/playlists`, () =>
@@ -458,19 +446,19 @@ describe('handleGetPlaylists', () => {
       ),
     );
 
-    const result = await bg.handleGetPlaylists(true);
+    const result = await bg.handleGetPlaylists();
     expect(result.data?.map(p => p.id)).toEqual(['fresh-pl']);
     expect(getLocalStore()['playlistsCache']).toEqual([{ id: 'fresh-pl', type: 'playlists' }]);
   });
 
   it('falls back to cached playlists when refresh fails', async () => {
     const cached = [{ id: 'cached-pl', type: 'playlists' }];
-    seedLocalStorage({ playlistsCache: cached, playlistsLastFetched: Date.now() - 25 * 60 * 60 * 1000 });
+    seedLocalStorage({ playlistsCache: cached });
     server.use(
       http.get(`${TIDAL_API_BASE}/playlists`, () => new HttpResponse(null, { status: 500 })),
     );
 
-    const result = await bg.handleGetPlaylists(true);
+    const result = await bg.handleGetPlaylists();
     expect(result.data).toEqual(cached);
   });
 });

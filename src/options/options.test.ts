@@ -176,7 +176,7 @@ describe('init and disconnect', () => {
     expect(document.getElementById('username')?.textContent).toBe('Matcote');
   });
 
-  it('removes playlistsCache and playlistsLastFetched on disconnect', async () => {
+  it('removes cached data and leftovers from older versions on disconnect', async () => {
     seedLocalStorage({
       tidalUsername: 'Matcote',
       accessToken: 'tok',
@@ -200,7 +200,9 @@ describe('init and disconnect', () => {
     const store = getLocalStore();
     expect(mockLogoutAuth).toHaveBeenCalledTimes(1);
     expect(store['playlistsCache']).toBeUndefined();
-    expect(store['playlistsLastFetched']).toBeUndefined();
+    for (const legacyKey of ['accessToken', 'refreshToken', 'expiresAt', 'userId', 'playlistsLastFetched']) {
+      expect(store[legacyKey], legacyKey).toBeUndefined();
+    }
     expect(store['tidalUsername']).toBeUndefined();
     expect(store['favoritedTrackIds']).toBeUndefined();
     expect(store['favoritesLastFetched']).toBeUndefined();

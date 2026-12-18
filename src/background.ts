@@ -91,12 +91,6 @@ chrome.runtime.onMessage.addListener((rawMsg: unknown, sender, sendResponse) => 
 
   const msg = validation.message;
   switch (msg.type) {
-    case 'OPEN_RESULTS':
-      openResults(msg.query).then(
-        () => sendResponse({ ok: true }),
-        (err) => sendResponse({ error: formatError(err) }),
-      );
-      return true;
     case 'OPEN_OPTIONS':
       chrome.runtime.openOptionsPage();
       sendResponse({ ok: true });
@@ -105,7 +99,7 @@ chrome.runtime.onMessage.addListener((rawMsg: unknown, sender, sendResponse) => 
       handleSearch(msg.query).then(sendResponse);
       return true;
     case 'GET_PLAYLISTS':
-      handleGetPlaylists(msg.forceRefresh).then(sendResponse);
+      handleGetPlaylists().then(sendResponse);
       return true;
     case 'ADD_FAVORITE':
       handleAddFavorite(msg.trackId).then(sendResponse, (err) => sendResponse({ error: String(err) }));
@@ -140,21 +134,21 @@ export function validateExtensionMessage(
   }
 
   switch (value['type']) {
-    case 'SEARCH':
-    case 'OPEN_RESULTS': {
+    case 'SEARCH': {
       const query = normalizeQuery(value['query']);
       if (!query) return { ok: false, error: 'Invalid query' };
-      return { ok: true, message: { type: value['type'], query } };
+      return { ok: true, message: { type: 'SEARCH', query } };
     }
     case 'GET_PLAYLISTS':
+      return { ok: true, message: { type: 'GET_PLAYLISTS' } };
     case 'GET_FAVORITES': {
       const forceRefresh = normalizeOptionalBoolean(value['forceRefresh']);
       if (forceRefresh === null) return { ok: false, error: 'Invalid message' };
       return {
         ok: true,
         message: forceRefresh === undefined
-          ? { type: value['type'] }
-          : { type: value['type'], forceRefresh },
+          ? { type: 'GET_FAVORITES' }
+          : { type: 'GET_FAVORITES', forceRefresh },
       };
     }
     case 'ADD_FAVORITE':
@@ -177,24 +171,6 @@ export function validateExtensionMessage(
     default:
       return { ok: false, error: 'Invalid message type' };
   }
-}
-
-async function openResults(query: string): Promise<void> {
-  const normalizedQuery = normalizeQuery(query);
-  if (!normalizedQuery) return;
-
-  const token = await getValidToken();
-  if (!token) {
-    chrome.runtime.openOptionsPage();
-    return;
-  }
-  await chrome.storage.session.set({ tidlQuery: normalizedQuery });
-  chrome.windows.create({
-    url: chrome.runtime.getURL('results/results.html'),
-    type: 'popup',
-    width: 500,
-    height: 620,
-  });
 }
 
 // ─── Tidal API Calls ─────────────────────────────────────────────────────────
@@ -329,23 +305,12 @@ async function hydrateSearchTracks(
   };
 }
 
-const PLAYLISTS_CACHE_TTL = 24 * 60 * 60 * 1000; // 24 hours
-
-export async function handleGetPlaylists(forceRefresh = false): Promise<PlaylistsResponse> {
-  const stored = await chrome.storage.local.get(['countryCode', 'playlistsCache', 'playlistsLastFetched']) as {
+// Always fetches; the last good result is kept only as a fallback for failed requests.
+export async function handleGetPlaylists(): Promise<PlaylistsResponse> {
+  const stored = await chrome.storage.local.get(['countryCode', 'playlistsCache']) as {
     countryCode?: string;
     playlistsCache?: TidalJsonApiResource[];
-    playlistsLastFetched?: number;
   };
-
-  if (
-    !forceRefresh &&
-    stored.playlistsCache &&
-    stored.playlistsLastFetched &&
-    Date.now() - stored.playlistsLastFetched < PLAYLISTS_CACHE_TTL
-  ) {
-    return { data: stored.playlistsCache };
-  }
 
   const countryCode = stored.countryCode ?? 'CA';
   const playlists: TidalJsonApiResource[] = [];
@@ -378,10 +343,7 @@ export async function handleGetPlaylists(forceRefresh = false): Promise<Playlist
     if (cursor) await delay(300);
   } while (cursor && pages < MAX_PAGES);
 
-  await chrome.storage.local.set({
-    playlistsCache: playlists,
-    playlistsLastFetched: Date.now(),
-  });
+  await chrome.storage.local.set({ playlistsCache: playlists });
   return { data: playlists };
 }
 
@@ -729,8 +691,4 @@ function normalizeOptionalBoolean(value: unknown): boolean | undefined | null {
 
 function isValidTidalId(value: unknown): value is string {
   return typeof value === 'string' && TIDAL_ID_RE.test(value);
-}
-
-function formatError(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }

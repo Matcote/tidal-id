@@ -1,11 +1,10 @@
 // Discriminated union for chrome.runtime.sendMessage
 export type ExtensionMessage =
   | { type: 'SEARCH'; query: string }
-  | { type: 'GET_PLAYLISTS'; forceRefresh?: boolean }
+  | { type: 'GET_PLAYLISTS' }
   | { type: 'ADD_FAVORITE'; trackId: string }
   | { type: 'REMOVE_FAVORITE'; trackId: string }
   | { type: 'ADD_TO_PLAYLIST'; trackId: string; playlistId: string }
-  | { type: 'OPEN_RESULTS'; query: string }
   | { type: 'OPEN_OPTIONS' }
   | { type: 'GET_FAVORITES'; forceRefresh?: boolean }
   | { type: 'DEV_RELOAD_EXTENSION' };
@@ -38,10 +37,3 @@ export interface MutationResponse {
   details?: Record<string, unknown>;
 }
 export interface FavoritesResponse { error?: string; status?: number; trackIds?: string[] }
-// Chrome storage
-export interface LocalStorage {
-  tidalUsername?: string; countryCode?: string; selectionPopup?: boolean;
-  favoritedTrackIds?: string[]; favoritesLastFetched?: number;
-  playlistsCache?: TidalJsonApiResource[]; playlistsLastFetched?: number;
-}
-export interface SessionStorage { tidlQuery?: string }

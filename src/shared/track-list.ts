@@ -595,7 +595,7 @@ export function createPlaylistPicker(options: PlaylistPickerOptions): PlaylistPi
 
   async function refreshPlaylists(): Promise<RefreshPlaylistsResult> {
     try {
-      const result = await chrome.runtime.sendMessage({ type: 'GET_PLAYLISTS', forceRefresh: true }) as PlaylistsResponse;
+      const result = await chrome.runtime.sendMessage({ type: 'GET_PLAYLISTS' }) as PlaylistsResponse;
       if (!result || result.error) {
         return {
           ok: false,

@@ -9,7 +9,6 @@ interface TidalJwtPayload {
   usr?: string;
   email?: string;
   cc?: string;
-  uid?: number;
 }
 
 const connectBtn = document.getElementById('connect-btn') as HTMLButtonElement;
@@ -161,9 +160,6 @@ connectBtn.addEventListener('click', async () => {
     }
   }
 
-  // Store userId from JWT for API calls
-  if (payload?.uid !== undefined) await chrome.storage.local.set({ userId: String(payload.uid) });
-
   await chrome.storage.local.set({ tidalUsername: username, countryCode });
   showConnected(username);
   showMessage(`Connected as ${username}.`);
@@ -174,15 +170,16 @@ connectBtn.addEventListener('click', async () => {
 disconnectBtn.addEventListener('click', async () => {
   logoutAuth();
   await chrome.storage.local.remove([
-    'accessToken',
-    'refreshToken',
-    'expiresAt',
     'tidalUsername',
     'countryCode',
-    'userId',
     'favoritedTrackIds',
     'favoritesLastFetched',
     'playlistsCache',
+    // No longer written, but may remain from older versions.
+    'accessToken',
+    'refreshToken',
+    'expiresAt',
+    'userId',
     'playlistsLastFetched',
   ]);
   showDisconnected();

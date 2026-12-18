@@ -155,7 +155,7 @@ describe('togglePlaylistPicker', () => {
     togglePlaylistPicker(e, 'track-1', btn);
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(btn.classList.contains('btn-pl-empty')).toBe(true);
-    expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({ type: 'GET_PLAYLISTS', forceRefresh: true });
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({ type: 'GET_PLAYLISTS' });
   });
 });
 

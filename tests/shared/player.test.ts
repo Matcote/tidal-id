@@ -184,19 +184,8 @@ describe('createPlayer', () => {
     await player.play('track-1', li);
     player.stop();
 
-    expect(player.getCurrentTrackId()).toBeNull();
     expect(container.querySelector('.test-player-bar')).toBeNull();
     expect(mockReset).toHaveBeenCalled();
-  });
-
-  it('getCurrentTrackId returns correct value', async () => {
-    const player = createPlayer('test');
-    const li = makeTrackLi('track-1');
-    container.appendChild(li);
-
-    expect(player.getCurrentTrackId()).toBeNull();
-    await player.play('track-1', li);
-    expect(player.getCurrentTrackId()).toBe('track-1');
   });
 
   it('destroy cleans up event listeners', async () => {
@@ -210,7 +199,7 @@ describe('createPlayer', () => {
     expect(mockEvents.removeEventListener).toHaveBeenCalledWith('playback-state-change', expect.any(Function));
     expect(mockEvents.removeEventListener).toHaveBeenCalledWith('media-product-transition', expect.any(Function));
     expect(mockEvents.removeEventListener).toHaveBeenCalledWith('ended', expect.any(Function));
-    expect(player.getCurrentTrackId()).toBeNull();
+    expect(container.querySelector('.test-player-bar')).toBeNull();
   });
 
   it('scrub bar click calls seek with correct position', async () => {
@@ -258,18 +247,6 @@ describe('createPlayer', () => {
     await player.play('track-1', li);
 
     expect(mockLoad).not.toHaveBeenCalled();
-  });
-
-  it('isPlaying returns true when playback state is PLAYING', () => {
-    const player = createPlayer('test');
-    mockGetPlaybackState.mockReturnValue('PLAYING');
-    expect(player.isPlaying()).toBe(true);
-  });
-
-  it('isPlaying returns false when playback state is not PLAYING', () => {
-    const player = createPlayer('test');
-    mockGetPlaybackState.mockReturnValue('IDLE');
-    expect(player.isPlaying()).toBe(false);
   });
 
   it('dispatches tidl-playback-state event on state change', async () => {
@@ -325,7 +302,6 @@ describe('createPlayer', () => {
     await expect(player.play('track-1', li)).resolves.toBeUndefined();
 
     document.removeEventListener('tidl-playback-state', listener);
-    expect(player.getCurrentTrackId()).toBeNull();
     expect(container.querySelector('.test-player-bar')).toBeNull();
     expect(li.querySelector('.test-art')?.classList.contains('test-art-playing')).toBe(false);
     expect(mockPlay).not.toHaveBeenCalled();
@@ -343,7 +319,6 @@ describe('createPlayer', () => {
 
     await expect(player.play('track-1', li)).resolves.toBeUndefined();
 
-    expect(player.getCurrentTrackId()).toBeNull();
     expect(container.querySelector('.test-player-bar')).toBeNull();
     expect(li.querySelector('.test-art')?.classList.contains('test-art-playing')).toBe(false);
     warnSpy.mockRestore();
@@ -361,7 +336,6 @@ describe('createPlayer', () => {
 
     await expect(player.play('track-1', li)).resolves.toBeUndefined();
 
-    expect(player.getCurrentTrackId()).toBeNull();
     expect(container.querySelector('.test-player-bar')).toBeNull();
     warnSpy.mockRestore();
   });
@@ -399,7 +373,6 @@ describe('createPlayer', () => {
     });
     await playA;
 
-    expect(player.getCurrentTrackId()).toBe('track-b');
     expect(mockLoad).toHaveBeenCalledTimes(1);
     expect(mockLoad).toHaveBeenCalledWith(expect.objectContaining({ productId: 'track-b' }));
     expect(liB.nextElementSibling?.classList.contains('test-player-bar')).toBe(true);
@@ -432,7 +405,6 @@ describe('createPlayer', () => {
     rejectLoadA(new Error('Network abort'));
     await playA;
 
-    expect(player.getCurrentTrackId()).toBe('track-b');
     expect(liB.nextElementSibling?.classList.contains('test-player-bar')).toBe(true);
     expect(mockPlay).toHaveBeenCalledTimes(1);
     warnSpy.mockRestore();
@@ -455,7 +427,7 @@ describe('createPlayer', () => {
     resolveLoad();
     await playPromise;
 
-    expect(player.getCurrentTrackId()).toBeNull();
+    expect(container.querySelector('.test-player-bar')).toBeNull();
     expect(mockPlay).not.toHaveBeenCalled();
   });
 

@@ -19,8 +19,6 @@ import { initAuth, credentialsProvider } from './auth';
 export interface Player {
   play(trackId: string, trackLi: HTMLLIElement): Promise<void>;
   stop(): void;
-  getCurrentTrackId(): string | null;
-  isPlaying(): boolean;
   destroy(): void;
 }
 
@@ -317,10 +315,6 @@ export function createPlayer(
     }));
   }
 
-  function getCurrentTrackId(): string | null {
-    return currentTrackId;
-  }
-
   function destroy(): void {
     if (destroyed) return;
     destroyed = true;
@@ -330,9 +324,5 @@ export function createPlayer(
     events.removeEventListener('ended', onEnded);
   }
 
-  function isPlaying(): boolean {
-    return getPlaybackState() === 'PLAYING';
-  }
-
-  return { play, stop, getCurrentTrackId, isPlaying, destroy };
+  return { play, stop, destroy };
 }

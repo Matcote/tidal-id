@@ -35,10 +35,8 @@ The palette is neutral dark with a neon-violet interaction glow and separate sem
 | --- | --- | --- |
 | `--bg` | `#060707` | Page and panel base |
 | `--surface` | `#0b0d0e` | Panels, cards, pickers |
-| `--surface-2` | `#101416` | Hover and raised surfaces |
 | `--surface-3` | `#151b1e` | Album art fallback and deeper fills |
 | `--border` | `rgba(255,255,255,0.11)` | Default border |
-| `--border-hi` | `rgba(192,132,255,0.58)` | Strong focus/active border |
 | `--accent` | `#c084ff` | Neon violet interaction accent |
 | `--accent-soft` | `rgba(192,132,255,0.14)` | Active backgrounds |
 | `--accent-glow` | `rgba(192,132,255,0.22)` | Glow shadows |
@@ -47,7 +45,6 @@ The palette is neutral dark with a neon-violet interaction glow and separate sem
 | `--text-3` | `#9ea9aa` | Secondary text |
 | `--text-4` | `#7f8a8c` | Muted text |
 | `--text-5` | `#657073` | Tertiary text |
-| `--text-6` | `#4d575a` | Dim text |
 | `--green` | `#33d889` | Success / added |
 | `--red` | `#ff4f7b` | Favorite |
 | `--amber` | `#ffb84d` | Empty playlist warning |

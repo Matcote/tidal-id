@@ -52,14 +52,16 @@ Handles all privileged operations:
 - Shared utilities in `src/shared/`: `types.ts` (interfaces), `constants.ts` (API URLs and public client ID), `tracks.ts` (extractTracks, formatDuration), `utils.ts` (escapeHtml, openTidalLink)
 
 ### Message Protocol
-Content script → background: `{ type: "SEARCH" | "GET_PLAYLISTS" | "ADD_FAVORITE" | "REMOVE_FAVORITE" | "ADD_TO_PLAYLIST" | "GET_FAVORITES" | "OPEN_RESULTS", ... }` (typed as `ExtensionMessage` discriminated union in `src/shared/types.ts`)
+Content script → background: `{ type: "SEARCH" | "GET_PLAYLISTS" | "ADD_FAVORITE" | "REMOVE_FAVORITE" | "ADD_TO_PLAYLIST" | "GET_FAVORITES" | "OPEN_OPTIONS", ... }` (typed as `ExtensionMessage` discriminated union in `src/shared/types.ts`)
 Background stores transient search queries in `chrome.storage.session` key `tidlQuery` for the results popup to pick up.
 
 ### Chrome Storage Keys
 | Key | Purpose |
 |-----|---------|
-| `accessToken`, `refreshToken`, `expiresAt` | OAuth tokens |
-| `userId`, `tidalUsername`, `countryCode` | User identity |
+| `tidl-auth`, `clientUniqueKey` | OAuth credentials (managed by `@tidal-music/auth`) and per-install device key |
+| `tidalUsername`, `countryCode` | User identity |
+| `favoritedTrackIds`, `favoritesLastFetched` | Favorites cache (5 minutes) |
+| `playlistsCache` | Last good playlists, used only when a refresh fails |
 | `selectionPopup` | Whether popup appears on text selection |
 
 ### Tidal API

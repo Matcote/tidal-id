@@ -129,15 +129,6 @@ async function startDevServer(preferredPort) {
       return;
     }
 
-    if (url.pathname === '/health') {
-      res.writeHead(200, {
-        'Access-Control-Allow-Origin': '*',
-        'Content-Type': 'application/json',
-      });
-      res.end(JSON.stringify({ ok: true }));
-      return;
-    }
-
     res.writeHead(404, { 'Access-Control-Allow-Origin': '*' });
     res.end('Not found');
   });
