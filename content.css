@@ -5,7 +5,8 @@
   font-style: normal;
   font-weight: 100 900;
   font-display: swap;
-  src: url('fonts/Geist-Variable.woff2') format('woff2');
+  /* Injected CSS resolves relative URLs against the host page, so use the extension origin. */
+  src: url('chrome-extension://__MSG_@@extension_id__/fonts/Geist-Variable.woff2') format('woff2');
 }
 
 /* Design tokens scoped to the injected panel */

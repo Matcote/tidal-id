@@ -131,8 +131,9 @@ function getOrCreateDevStyle(): HTMLStyleElement {
   return style;
 }
 
-function rewriteDevCssUrls(css: string): string {
-  return css.replace(
+export function rewriteDevCssUrls(css: string): string {
+  // Chrome only expands this placeholder in manifest-injected CSS, not in our dev <style>.
+  return css.replaceAll('__MSG_@@extension_id__', chrome.runtime.id).replace(
     /url\((['"]?)(?!data:|https?:|chrome-extension:|\/|#)([^'")]+)\1\)/g,
     (_match, _quote: string, url: string) => `url("${chrome.runtime.getURL(url)}")`,
   );
