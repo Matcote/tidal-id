@@ -196,13 +196,15 @@ export function setFavoriteButtonState(
   }
 }
 
+// Whether Tidal has the track as a favorite, or null when that can't be determined.
 async function confirmFavorite(trackId: string): Promise<boolean | null> {
   try {
     const result = (await chrome.runtime.sendMessage({
       type: 'GET_FAVORITES',
       forceRefresh: true,
     })) as FavoritesResponse;
-    return new Set(result.trackIds ?? []).has(trackId);
+    if (result.trackIds?.includes(trackId)) return true;
+    return result.error ? null : false;
   } catch {
     return null;
   }

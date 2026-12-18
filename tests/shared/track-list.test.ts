@@ -182,6 +182,34 @@ describe('toggleFavoriteTrack feedback', () => {
   });
 });
 
+describe('toggleFavoriteTrack verification', () => {
+  const sendMock = chrome.runtime.sendMessage as ReturnType<typeof vi.fn>;
+
+  it('keeps an add that errored when Tidal saved the track anyway', async () => {
+    sendMock
+      .mockResolvedValueOnce({ error: 'API error 500', status: 500 })
+      .mockResolvedValueOnce({ trackIds: ['track-1'], error: 'API error 500' });
+    const onFeedback = vi.fn();
+    const btn = makeButton();
+    await toggleFavoriteTrack('track-1', btn, onFeedback);
+    expect(btn.classList.contains('favorited')).toBe(true);
+    expect(onFeedback).not.toHaveBeenCalled();
+  });
+
+  it('undoes a failed remove when favorites cannot be loaded to verify it', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    sendMock
+      .mockResolvedValueOnce({ error: 'API error 500', status: 500 })
+      .mockResolvedValueOnce({ trackIds: [], error: 'API error 500' });
+    const onFeedback = vi.fn();
+    const btn = makeButton();
+    btn.classList.add('favorited');
+    await toggleFavoriteTrack('track-1', btn, onFeedback);
+    expect(btn.classList.contains('favorited')).toBe(true);
+    expect(onFeedback).toHaveBeenCalledWith(expect.stringContaining('Tidal is having trouble'), 'error');
+  });
+});
+
 describe('createPlaylistPicker feedback and filtering', () => {
   it('shows error class (not empty amber flash) when GET_PLAYLISTS fails', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});

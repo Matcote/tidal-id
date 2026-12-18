@@ -28,7 +28,7 @@ export interface TidalJsonApiResource {
   relationships?: Record<string, { data?: Array<{ id: string; type: string }>; links?: unknown } | undefined>;
 }
 export interface SearchResponse { error?: string; status?: number; data?: TidalJsonApiResource | TidalJsonApiResource[]; included?: TidalJsonApiResource[] }
-export interface PlaylistsResponse { error?: string; status?: number; data?: TidalJsonApiResource[] }
+export interface PlaylistsResponse extends Omit<MutationResponse, 'ok'> { data?: TidalJsonApiResource[] }
 export interface MutationResponse {
   ok?: true;
   error?: string;

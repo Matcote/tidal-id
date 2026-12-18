@@ -358,7 +358,7 @@ export async function handleAddFavorite(trackId: string): Promise<MutationRespon
       body: { data: [{ id: String(trackId), type: 'tracks' }] },
     }),
   );
-  if (result.status === 409 || (result.status && result.status >= 500)) result = { ok: true };
+  if (result.status === 409) result = { ok: true };
 
   // Optimistically update the cached favorites
   if (!result.error) {
@@ -419,7 +419,8 @@ export async function handleAddToPlaylist(trackId: string, playlistId: string): 
 
 const FAVORITES_CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 
-async function fetchAllFavoriteIds(): Promise<string[]> {
+// On failure, returns the error with whatever was loaded, and leaves the cache alone.
+async function fetchAllFavorites(): Promise<FavoritesResponse> {
   const stored = await chrome.storage.local.get('countryCode') as { countryCode?: string };
   const countryCode = stored.countryCode ?? 'CA';
 
@@ -443,7 +444,7 @@ async function fetchAllFavoriteIds(): Promise<string[]> {
 
     if (isMutationResponse(result)) {
       console.warn('[tidl] Favorites fetch error:', result.error);
-      break;
+      return { trackIds: ids, error: result.error ?? 'Failed to load favorites' };
     }
 
     ids.push(...extractRelationshipIds(result));
@@ -454,20 +455,17 @@ async function fetchAllFavoriteIds(): Promise<string[]> {
     if (cursor) await delay(500); // rate-limit protection
   } while (cursor && pages < MAX_PAGES);
 
-  // Only cache if we actually fetched at least one page successfully
-  if (pages > 0) {
-    await chrome.storage.local.set({
-      favoritedTrackIds: ids,
-      favoritesLastFetched: Date.now(),
-    });
-  }
-  return ids;
+  await chrome.storage.local.set({
+    favoritedTrackIds: ids,
+    favoritesLastFetched: Date.now(),
+  });
+  return { trackIds: ids };
 }
 
 export async function handleGetFavorites(forceRefresh = false): Promise<FavoritesResponse> {
   try {
     const token = await getValidToken();
-    if (!token) return { trackIds: [] };
+    if (!token) return { trackIds: [], error: 'Not authenticated' };
 
     const stored = await chrome.storage.local.get(['favoritedTrackIds', 'favoritesLastFetched']) as {
       favoritedTrackIds?: string[]; favoritesLastFetched?: number;
@@ -482,10 +480,9 @@ export async function handleGetFavorites(forceRefresh = false): Promise<Favorite
       return { trackIds: stored.favoritedTrackIds };
     }
 
-    const trackIds = await fetchAllFavoriteIds();
-    return { trackIds };
-  } catch {
-    return { trackIds: [] };
+    return await fetchAllFavorites();
+  } catch (err) {
+    return { trackIds: [], error: String(err) };
   }
 }
 

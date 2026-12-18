@@ -484,8 +484,8 @@ describe('handleAddFavorite', () => {
     expect(result).toEqual({ ok: true });
   });
 
-  it('treats server errors from add favorite as optimistic success', async () => {
-    seedLocalStorage({ userId: 'u123', countryCode: 'US' });
+  it('reports server errors from add favorite and leaves the cache alone', async () => {
+    seedLocalStorage({ favoritedTrackIds: ['track-0'] });
 
     server.use(
       http.post(`${TIDAL_API_BASE}/userCollectionTracks/:collectionId/relationships/items`, () =>
@@ -494,8 +494,9 @@ describe('handleAddFavorite', () => {
     );
 
     const result = await bg.handleAddFavorite('track-1');
-    expect(result).toEqual({ ok: true });
-    expect(getLocalStore()['favoritedTrackIds']).toEqual(['track-1']);
+    expect(result.status).toBe(500);
+    expect(result.error).toContain('API error 500');
+    expect(getLocalStore()['favoritedTrackIds']).toEqual(['track-0']);
   });
 
   it('treats duplicate favorite response as success', async () => {
@@ -675,6 +676,37 @@ describe('handleGetFavorites', () => {
     expect(cursors).toEqual([null, 'next-page']);
     expect(getLocalStore()['favoritedTrackIds']).toEqual(['track-a', 'track-b']);
     vi.useRealTimers();
+  });
+
+  it('reports a failed page with what was loaded, without caching the partial list', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    seedLocalStorage({ favoritedTrackIds: ['track-a', 'track-b'], favoritesLastFetched: 1 });
+    server.use(
+      http.get(`${TIDAL_API_BASE}/userCollectionTracks/:collectionId/relationships/items`, ({ request }) =>
+        new URL(request.url).searchParams.has('page[cursor]')
+          ? new HttpResponse(null, { status: 500 })
+          : HttpResponse.json({
+            data: [{ id: 'track-a', type: 'tracks' }],
+            links: { next: `${TIDAL_API_BASE}/userCollectionTracks/me/relationships/items?page[cursor]=next-page` },
+          }),
+      ),
+    );
+
+    const promise = bg.handleGetFavorites(true);
+    await vi.advanceTimersByTimeAsync(500);
+    const result = await promise;
+
+    expect(result.trackIds).toEqual(['track-a']);
+    expect(result.error).toContain('API error 500');
+    expect(getLocalStore()['favoritedTrackIds']).toEqual(['track-a', 'track-b']);
+    expect(getLocalStore()['favoritesLastFetched']).toBe(1);
+    vi.useRealTimers();
+  });
+
+  it('reports being signed out instead of an empty list', async () => {
+    mockGetCredentials.mockResolvedValue({ token: '', clientId: '', userId: '', requestedScopes: [] });
+    expect(await bg.handleGetFavorites()).toEqual({ trackIds: [], error: 'Not authenticated' });
   });
 
   it('returns cached favorites without hitting the network when fresh', async () => {
