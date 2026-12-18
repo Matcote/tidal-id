@@ -2,33 +2,7 @@
  * @vitest-environment jsdom
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { escapeHtml, openTidalLink } from '../../src/shared/utils';
-
-describe('escapeHtml', () => {
-  it('escapes ampersand', () => {
-    expect(escapeHtml('a&b')).toBe('a&amp;b');
-  });
-
-  it('escapes less-than', () => {
-    expect(escapeHtml('<tag>')).toBe('&lt;tag&gt;');
-  });
-
-  it('escapes greater-than', () => {
-    expect(escapeHtml('a>b')).toBe('a&gt;b');
-  });
-
-  it('escapes double quote', () => {
-    expect(escapeHtml('"hello"')).toBe('&quot;hello&quot;');
-  });
-
-  it('passes through plain strings unchanged', () => {
-    expect(escapeHtml('hello world')).toBe('hello world');
-  });
-
-  it('escapes multiple special chars', () => {
-    expect(escapeHtml('<a href="foo&bar">')).toBe('&lt;a href=&quot;foo&amp;bar&quot;&gt;');
-  });
-});
+import { openTidalLink } from '../../src/shared/utils';
 
 describe('openTidalLink', () => {
   beforeEach(() => {

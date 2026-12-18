@@ -1,5 +1,39 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { decodeTidalJwtPayload, fetchUserProfile } from './options';
+/**
+ * @vitest-environment jsdom
+ */
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
+
+vi.mock('../shared/auth', () => ({
+  startLogin: vi.fn(),
+  completeLogin: vi.fn(),
+  logoutAuth: vi.fn(),
+  credentialsProvider: { getCredentials: vi.fn().mockResolvedValue({ token: '' }) },
+}));
+
+import type {
+  decodeTidalJwtPayload as DecodeTidalJwtPayload,
+  fetchUserProfile as FetchUserProfile,
+} from './options';
+
+const HTML = `
+  <button id="connect-btn"></button>
+  <button id="disconnect"></button>
+  <div id="status-connected" class="hidden"></div>
+  <div id="status-disconnected"></div>
+  <strong id="username"></strong>
+  <p id="message" class="hidden"></p>
+  <input type="checkbox" id="selection-popup-toggle" checked />
+`;
+
+let fetchUserProfile: typeof FetchUserProfile;
+let decodeTidalJwtPayload: typeof DecodeTidalJwtPayload;
+
+beforeAll(async () => {
+  document.body.innerHTML = HTML;
+  const mod = await import('./options');
+  fetchUserProfile = mod.fetchUserProfile;
+  decodeTidalJwtPayload = mod.decodeTidalJwtPayload;
+});
 
 describe('fetchUserProfile', () => {
   beforeEach(() => {

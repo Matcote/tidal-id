@@ -9,7 +9,7 @@ export default defineConfig({
       ['tests/results.test.ts',      'jsdom'],
       ['tests/shared/player.test.ts', 'jsdom'],
     ],
-    include: ['tests/**/*.test.ts'],
+    include: ['tests/**/*.test.ts', 'src/**/*.test.ts'],
     setupFiles: ['tests/setup/chrome-mocks.ts', 'tests/setup/msw-server.ts'],
     coverage: {
       provider: 'v8',

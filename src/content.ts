@@ -3,19 +3,25 @@
 // then morphs it into an inline search panel.
 
 import { extractTracks } from './shared/tracks';
-import { openTidalLink } from './shared/utils';
+import {
+  bindTidalLinkDelegation,
+  createPlaylistPicker,
+  INLINE_TRACK_LIST_CLASSES,
+  markFavoritedButtons,
+  renderTrackList,
+  syncPlaybackIcons,
+  toCssImageUrl,
+  toggleFavoriteTrack,
+} from './shared/track-list';
 import { createPlayer } from './shared/player';
 import type { Player } from './shared/player';
-import type { Track, Playlist, PlaylistsResponse, SearchResponse, FavoritesResponse, MutationResponse } from './shared/types';
+import type { Track, SearchResponse, FavoritesResponse } from './shared/types';
 
 let tidalPopupBtn: HTMLButtonElement | null = null;
 let tidalPanel: HTMLDivElement | null = null;
-let panelPlaylists: Playlist[] = [];
-let panelActivePlBtn: HTMLButtonElement | null = null;
-const panelAddedMap = new Map<string, Set<string>>();
 let player: Player | null = null;
 
-// Playlist picker lives on document.body so position:fixed isn't clipped by
+// Playlist picker lives on document.documentElement so position:fixed isn't clipped by
 // the panel's CSS transform.
 const plPicker = document.createElement('div');
 plPicker.className = 'tidp-pl-picker tidp-hidden';
@@ -23,14 +29,22 @@ plPicker.innerHTML = '<div class="tidp-pl-header">Add to playlist</div><ul class
 document.documentElement.appendChild(plPicker);
 const plPickerList = plPicker.querySelector('.tidp-pl-list') as HTMLElement;
 
+const inlinePlaylistPicker = createPlaylistPicker({
+  pickerEl: plPicker,
+  listEl: plPickerList,
+  classes: INLINE_TRACK_LIST_CLASSES,
+  isActive: () => tidalPanel !== null,
+  positionPicker: (btn, pickerEl) => {
+    const btnRect = btn.getBoundingClientRect();
+    pickerEl.style.top = `${btnRect.bottom + 4}px`;
+    pickerEl.style.right = `${window.innerWidth - btnRect.right}px`;
+    document.documentElement.appendChild(pickerEl); // ensure it's last in DOM so it stacks above the panel
+  },
+});
+
 const PANEL_WIDTH = 400;
 const PANEL_HEIGHT = 337;
 
-const HEART_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="13" height="13" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>`;
-const PLUS_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="13" height="13" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`;
-const CHECK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="13" height="13" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>`;
-const PLAY_ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="white" aria-hidden="true"><polygon points="6,3 20,12 6,21"/></svg>`;
-const PAUSE_ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="white" aria-hidden="true"><rect x="5" y="3" width="4" height="18"/><rect x="15" y="3" width="4" height="18"/></svg>`;
 const DEV_SERVER_URL = process.env.TIDL_DEV_SERVER_URL;
 
 type DevServerEvent = {
@@ -143,10 +157,7 @@ function removePanel(): void {
     tidalPanel.remove();
     tidalPanel = null;
   }
-  plPicker.classList.add('tidp-hidden');
-  panelActivePlBtn = null;
-  panelPlaylists = [];
-  panelAddedMap.clear();
+  inlinePlaylistPicker.reset();
 }
 
 // ─── Text Selection Popup ─────────────────────────────────────────────────────
@@ -350,11 +361,7 @@ function openSearchPanel(
 
   document.addEventListener('tidl-playback-state', ((e: CustomEvent<{ trackId: string | null; state: string }>) => {
     if (!tidalPanel) return;
-    const { trackId, state } = e.detail;
-    const overlays = tidalPanel.querySelectorAll<HTMLDivElement>('.tidp-art-overlay');
-    for (const ol of overlays) {
-      ol.innerHTML = (ol.dataset['trackId'] === trackId && state === 'PLAYING') ? PAUSE_ICON : PLAY_ICON;
-    }
+    syncPlaybackIcons(tidalPanel, INLINE_TRACK_LIST_CLASSES.artOverlay, e.detail.trackId, e.detail.state);
   }) as EventListener);
 
   tidalPanel.querySelector('.tidp-close')!.addEventListener('click', (e) => {
@@ -385,17 +392,18 @@ function openSearchPanel(
     const target = e.target;
     if (!(target instanceof Element)) return;
     if (
-      panelActivePlBtn &&
+      inlinePlaylistPicker.isOpen() &&
       !target.closest('.tidp-pl-picker') &&
       !target.closest('.tidp-btn-pl')
     ) {
-      plPicker.classList.add('tidp-hidden');
-      panelActivePlBtn = null;
+      inlinePlaylistPicker.close();
     }
   });
 
   const bodyEl = tidalPanel.querySelector<HTMLElement>('.tidp-body')!;
   const overlay = tidalPanel.querySelector<HTMLElement>('.tidp-body-overlay')!;
+  const resultsEl = tidalPanel.querySelector<HTMLUListElement>('.tidp-results')!;
+  bindTidalLinkDelegation(resultsEl, INLINE_TRACK_LIST_CLASSES.link);
 
   // Trigger expansion on next two frames (ensures initial styles are painted first)
   requestAnimationFrame(() => {
@@ -412,17 +420,6 @@ function openSearchPanel(
 function revealBody(bodyEl?: HTMLElement, overlay?: HTMLElement): void {
   if (!bodyEl || !overlay) return;
   overlay.classList.add('tidp-hidden');
-}
-
-function toCssImageUrl(url: string | null): string | null {
-  if (!url) return null;
-  const trimmed = url.trim();
-  if (!/^https?:\/\//i.test(trimmed) && !trimmed.startsWith('data:image/')) return null;
-  const safeUrl = trimmed
-    .replace(/[\n\r\f]/g, '')
-    .replace(/\\/g, '%5C')
-    .replace(/"/g, '%22');
-  return `url("${safeUrl}")`;
 }
 
 function setPanelAura(artUrl: string | null): void {
@@ -484,7 +481,7 @@ async function doSearch(query: string, bodyEl?: HTMLElement, overlay?: HTMLEleme
     .then(favResult => {
       if (!tidalPanel) return;
       const favIds = new Set(favResult.trackIds ?? []);
-      markFavoritedButtons(results as HTMLUListElement, favIds);
+      markFavoritedButtons(results, INLINE_TRACK_LIST_CLASSES, favIds);
     })
     .catch(() => {}); // silently ignore — buttons stay as ♡ Fav
 }
@@ -492,299 +489,26 @@ async function doSearch(query: string, bodyEl?: HTMLElement, overlay?: HTMLEleme
 // ─── Render ───────────────────────────────────────────────────────────────────
 
 export function renderTracks(tracks: Track[], listEl: HTMLUListElement): void {
-  listEl.innerHTML = '';
-
-  for (const [i, track] of tracks.entries()) {
-    const li = document.createElement('li');
-    li.className = 'tidp-track';
-    li.style.setProperty('--i', String(i));
-    const auraBg = toCssImageUrl(track.artUrl);
-    if (auraBg) li.style.setProperty('--tidp-row-art-bg', auraBg);
-
-    const artWrap = document.createElement('div');
-    artWrap.className = 'tidp-art-wrap';
-    artWrap.title = 'Play or pause preview';
-
-    const img = document.createElement('img');
-    img.className = 'tidp-art';
-    img.alt = '';
-    img.src = toImageSrc(
-      track.artUrl,
-      'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="%231a1a1a"/></svg>',
-    );
-
-    const overlay = document.createElement('div');
-    overlay.className = 'tidp-art-overlay';
-    overlay.innerHTML = PLAY_ICON;
-    overlay.dataset['trackId'] = track.id;
-
-    artWrap.append(img, overlay);
-
-    const info = document.createElement('div');
-    info.className = 'tidp-info';
-
-    const title = document.createElement('div');
-    title.className = 'tidp-title';
-    appendTidalLink(title, 'tidp-link', 'track', track.id, track.title);
-
-    const artists = document.createElement('div');
-    artists.className = 'tidp-artist';
-    appendArtistLinks(artists, track.artists, 'tidp-link');
-
-    info.append(title, artists);
-
-    const duration = document.createElement('span');
-    duration.className = 'tidp-duration';
-    duration.textContent = track.duration;
-
-    const actions = document.createElement('div');
-    actions.className = 'tidp-actions';
-
-    const favBtn = document.createElement('button');
-    favBtn.className = 'tidp-btn-fav';
-    favBtn.dataset['trackId'] = track.id;
-    favBtn.innerHTML = HEART_SVG;
-    favBtn.setAttribute('aria-label', 'Add to favorites');
-    favBtn.title = 'Add to favorites';
-    favBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      toggleFavoriteInline(track.id, favBtn);
-    });
-
-    const plBtn = document.createElement('button');
-    plBtn.className = 'tidp-btn-pl';
-    plBtn.innerHTML = PLUS_SVG;
-    plBtn.setAttribute('aria-label', 'Add to playlist');
-    plBtn.title = 'Add to playlist';
-    plBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      togglePlaylistPickerInline(e, track.id, plBtn);
-    });
-
-    artWrap.addEventListener('click', (e) => {
-      e.stopPropagation();
-      player?.play(track.id, li);
-    });
-
-    actions.append(favBtn, plBtn);
-    li.append(artWrap, info, duration, actions);
-    listEl.appendChild(li);
-  }
-
-  listEl.addEventListener('click', (e) => {
-    const target = e.target;
-    if (!(target instanceof Element)) return;
-    const link = target.closest('.tidp-link');
-    if (!link) return;
-    e.preventDefault();
-    openTidalLink(
-      (link as HTMLElement).dataset['appUrl'] ?? '',
-      (link as HTMLElement).dataset['webUrl'] ?? '',
-    );
+  renderTrackList(tracks, listEl, {
+    classes: INLINE_TRACK_LIST_CLASSES,
+    onPlay: (trackId, li) => {
+      player?.play(trackId, li);
+    },
+    onToggleFavorite: toggleFavoriteInline,
+    onTogglePlaylist: togglePlaylistPickerInline,
   });
-}
-
-function markFavoritedButtons(listEl: HTMLUListElement, favIds: Set<string>): void {
-  for (const btn of Array.from(listEl.querySelectorAll<HTMLButtonElement>('.tidp-btn-fav[data-track-id]'))) {
-    const trackId = btn.dataset['trackId']!;
-    if (favIds.has(trackId) && !btn.classList.contains('favorited')) {
-      setFavoriteButtonStateInline(btn, true, { animate: false });
-    }
-  }
 }
 
 // ─── Actions ──────────────────────────────────────────────────────────────────
 
-function setFavoriteButtonStateInline(
-  btn: HTMLButtonElement,
-  favorited: boolean,
-  options: { animate?: boolean } = {},
-): void {
-  btn.classList.toggle('favorited', favorited);
-  btn.classList.toggle('tidp-no-anim', favorited && options.animate === false);
-  btn.setAttribute('aria-label', favorited ? 'Remove from favorites' : 'Add to favorites');
-  btn.setAttribute('aria-pressed', String(favorited));
-  btn.title = favorited ? 'Remove from favorites' : 'Add to favorites';
-
-  const heartPath = btn.querySelector<SVGPathElement>('svg path');
-  if (heartPath) {
-    heartPath.style.setProperty('fill', favorited ? 'currentColor' : 'none', 'important');
-    heartPath.style.setProperty('stroke', 'currentColor', 'important');
-  }
-}
-
-async function confirmFavoriteInline(trackId: string): Promise<boolean | null> {
-  try {
-    const result = (await chrome.runtime.sendMessage({
-      type: 'GET_FAVORITES',
-      forceRefresh: true,
-    })) as FavoritesResponse;
-    return new Set(result.trackIds ?? []).has(trackId);
-  } catch {
-    return null;
-  }
-}
-
-export async function toggleFavoriteInline(trackId: string, btn: HTMLButtonElement): Promise<void> {
-  const isFavorited = btn.classList.contains('favorited');
-  const nextFavorited = !isFavorited;
-  btn.disabled = true;
-  setFavoriteButtonStateInline(btn, nextFavorited);
-
-  try {
-    if (isFavorited) {
-      const result = (await chrome.runtime.sendMessage({ type: 'REMOVE_FAVORITE', trackId })) as MutationResponse;
-      if (result?.error && (await confirmFavoriteInline(trackId)) !== false) {
-        setFavoriteButtonStateInline(btn, isFavorited);
-      }
-    } else {
-      const result = (await chrome.runtime.sendMessage({ type: 'ADD_FAVORITE', trackId })) as MutationResponse;
-      if (result?.error && (await confirmFavoriteInline(trackId)) !== true) {
-        setFavoriteButtonStateInline(btn, isFavorited);
-      }
-    }
-  } catch {
-      setFavoriteButtonStateInline(btn, isFavorited);
-  } finally {
-    btn.disabled = false;
-  }
+export function toggleFavoriteInline(trackId: string, btn: HTMLButtonElement): Promise<void> {
+  return toggleFavoriteTrack(trackId, btn, INLINE_TRACK_LIST_CLASSES.favNoAnim);
 }
 
 export function togglePlaylistPickerInline(
-  e: MouseEvent,
+  _e: MouseEvent,
   trackId: string,
   btn: HTMLButtonElement,
 ): void {
-  void openPlaylistPickerInline(trackId, btn);
-}
-
-async function openPlaylistPickerInline(trackId: string, btn: HTMLButtonElement): Promise<void> {
-  if (!tidalPanel) return;
-
-  if (panelActivePlBtn === btn && !plPicker.classList.contains('tidp-hidden')) {
-    plPicker.classList.add('tidp-hidden');
-    panelActivePlBtn = null;
-    return;
-  }
-
-  btn.disabled = true;
-  try {
-    await refreshPanelPlaylists();
-  } catch {
-    panelPlaylists = [];
-  } finally {
-    btn.disabled = false;
-  }
-  if (!tidalPanel) return;
-
-  if (!panelPlaylists.length) {
-    btn.classList.add('tidp-btn-pl-empty');
-    setTimeout(() => { btn.classList.remove('tidp-btn-pl-empty'); }, 2000);
-    return;
-  }
-
-  panelActivePlBtn = btn;
-  plPickerList.innerHTML = '';
-
-  for (const playlist of panelPlaylists) {
-    const alreadyIn = panelAddedMap.get(trackId)?.has(playlist.id) ?? false;
-    const li = document.createElement('li');
-    if (alreadyIn) {
-      li.classList.add('tidp-pl-added');
-      const check = document.createElement('span');
-      check.className = 'tidp-pl-check';
-      check.textContent = '✓';
-      li.append(check, document.createTextNode(playlist.name));
-    } else {
-      li.textContent = playlist.name;
-    }
-    li.addEventListener('click', async () => {
-      plPicker.classList.add('tidp-hidden');
-      panelActivePlBtn = null;
-      btn.disabled = true;
-      const result = (await chrome.runtime.sendMessage({
-        type: 'ADD_TO_PLAYLIST',
-        trackId,
-        playlistId: playlist.id,
-      })) as { error?: string };
-      if (result?.error) {
-        btn.disabled = false;
-      } else {
-        if (!panelAddedMap.has(trackId)) panelAddedMap.set(trackId, new Set());
-        panelAddedMap.get(trackId)!.add(playlist.id);
-        btn.innerHTML = CHECK_SVG;
-        btn.classList.add('added');
-        btn.title = 'Added to playlist';
-        setTimeout(() => {
-          btn.innerHTML = PLUS_SVG;
-          btn.classList.remove('added');
-          btn.title = 'Add to playlist';
-          btn.disabled = false;
-        }, 1500);
-      }
-    });
-    plPickerList.appendChild(li);
-  }
-
-  // Position picker near button, fixed to the viewport
-  const btnRect = btn.getBoundingClientRect();
-  plPicker.style.top = `${btnRect.bottom + 4}px`;
-  plPicker.style.right = `${window.innerWidth - btnRect.right}px`;
-  document.documentElement.appendChild(plPicker); // ensure it's last in DOM so it stacks above the panel
-  plPicker.classList.remove('tidp-hidden');
-}
-
-async function refreshPanelPlaylists(): Promise<void> {
-  const result = await chrome.runtime.sendMessage({ type: 'GET_PLAYLISTS', forceRefresh: true }) as PlaylistsResponse;
-  if (!result.data) {
-    panelPlaylists = [];
-    return;
-  }
-
-  panelPlaylists = result.data.map(p => ({
-    id: p.id,
-    name: getPlaylistName(p.attributes),
-  }));
-}
-
-function getPlaylistName(attributes: Record<string, unknown> | undefined): string {
-  return (attributes?.['name'] as string | undefined)
-    ?? (attributes?.['title'] as string | undefined)
-    ?? 'Untitled Playlist';
-}
-
-function appendArtistLinks(container: HTMLElement, artists: Track['artists'], className: string): void {
-  if (!artists.length) {
-    container.textContent = 'Unknown Artist';
-    return;
-  }
-
-  artists.forEach((artist, index) => {
-    if (index > 0) container.append(document.createTextNode(', '));
-    appendTidalLink(container, className, 'artist', artist.id, artist.name);
-  });
-}
-
-function appendTidalLink(
-  container: HTMLElement,
-  className: string,
-  kind: 'track' | 'artist',
-  id: string,
-  text: string,
-): void {
-  const encodedId = encodeURIComponent(id);
-  const link = document.createElement('a');
-  link.className = className;
-  link.href = '#';
-  link.dataset['appUrl'] = `tidal://${kind}/${encodedId}`;
-  link.dataset['webUrl'] = `https://tidal.com/${kind}/${encodedId}`;
-  link.textContent = text;
-  container.appendChild(link);
-}
-
-function toImageSrc(url: string | null, fallback: string): string {
-  if (!url) return fallback;
-  const trimmed = url.trim();
-  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('data:image/')) return trimmed;
-  return fallback;
+  void inlinePlaylistPicker.open(trackId, btn);
 }

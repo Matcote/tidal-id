@@ -1,5 +1,7 @@
 import { http, HttpResponse } from 'msw';
-import { TIDAL_TOKEN_URL, TIDAL_API_BASE } from '../../src/shared/constants';
+import { TIDAL_API_BASE } from '../../src/shared/constants';
+
+const TIDAL_TOKEN_URL = 'https://auth.tidal.com/v1/oauth2/token';
 
 export const handlers = [
   http.post(TIDAL_TOKEN_URL, () =>

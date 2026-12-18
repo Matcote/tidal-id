@@ -39,8 +39,7 @@ export interface MutationResponse {
 export interface FavoritesResponse { error?: string; trackIds?: string[] }
 // Chrome storage
 export interface LocalStorage {
-  accessToken?: string; refreshToken?: string; expiresAt?: number;
-  userId?: string; tidalUsername?: string; countryCode?: string; selectionPopup?: boolean;
+  tidalUsername?: string; countryCode?: string; selectionPopup?: boolean;
   favoritedTrackIds?: string[]; favoritesLastFetched?: number;
   playlistsCache?: TidalJsonApiResource[]; playlistsLastFetched?: number;
 }
