@@ -3,17 +3,21 @@
 // then morphs it into an inline search panel.
 
 import { MAX_QUERY_LENGTH } from './shared/constants';
+import { openExtensionSettings, toFriendlyError } from './shared/errors';
 import { extractTracks } from './shared/tracks';
 import {
   bindTidalLinkDelegation,
   createPlaylistPicker,
+  createToastController,
   INLINE_TRACK_LIST_CLASSES,
   markFavoritedButtons,
+  positionFloatingPicker,
   renderTrackList,
   syncPlaybackIcons,
   toCssImageUrl,
   toggleFavoriteTrack,
 } from './shared/track-list';
+import type { ToastController } from './shared/track-list';
 import { createPlayer } from './shared/player';
 import type { Player } from './shared/player';
 import type { Track, SearchResponse, FavoritesResponse } from './shared/types';
@@ -21,9 +25,12 @@ import type { Track, SearchResponse, FavoritesResponse } from './shared/types';
 let tidalPopupBtn: HTMLButtonElement | null = null;
 let tidalPanel: HTMLDivElement | null = null;
 let player: Player | null = null;
+let toast: ToastController | null = null;
 let playbackStateListener: EventListener | null = null;
 let popupTimer: ReturnType<typeof setTimeout> | null = null;
+let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let searchSeq = 0;
+let lastQuery = '';
 
 // Playlist picker lives on document.documentElement so position:fixed isn't clipped by
 // the panel's CSS transform. It is lazily mounted on first open.
@@ -38,10 +45,11 @@ const inlinePlaylistPicker = createPlaylistPicker({
   classes: INLINE_TRACK_LIST_CLASSES,
   isActive: () => tidalPanel !== null,
   positionPicker: (btn, pickerEl) => {
-    const btnRect = btn.getBoundingClientRect();
-    pickerEl.style.top = `${btnRect.bottom + 4}px`;
-    pickerEl.style.right = `${window.innerWidth - btnRect.right}px`;
     document.documentElement.appendChild(pickerEl); // ensure it's last in DOM so it stacks above the panel
+    positionFloatingPicker(btn, pickerEl);
+  },
+  onFeedback: (message, kind) => {
+    toast?.show(message, kind);
   },
 });
 
@@ -159,8 +167,16 @@ function removePopup(): void {
   }
 }
 
+function clearSearchDebounce(): void {
+  if (searchDebounceTimer !== null) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
+}
+
 function removePanel(): void {
   searchSeq++;
+  clearSearchDebounce();
   if (playbackStateListener) {
     document.removeEventListener('tidl-playback-state', playbackStateListener);
     playbackStateListener = null;
@@ -169,10 +185,15 @@ function removePanel(): void {
     player.destroy();
     player = null;
   }
+  if (toast) {
+    toast.hide();
+    toast = null;
+  }
   if (tidalPanel) {
     tidalPanel.remove();
     tidalPanel = null;
   }
+  lastQuery = '';
   inlinePlaylistPicker.reset();
 }
 
@@ -357,7 +378,7 @@ function openSearchPanel(
       <div class="tidp-header">
         <span class="tidp-logo"><svg xmlns="http://www.w3.org/2000/svg" shape-rendering="geometricPrecision" text-rendering="geometricPrecision" image-rendering="optimizeQuality" fill-rule="evenodd" clip-rule="evenodd" viewBox="0 0 512 341.337"><path fill="#fff" fill-rule="nonzero" d="M341.331 85.325l-85.308 85.332 85.32 85.337-85.325 85.343-85.349-85.343 85.343-85.337-85.343-85.343L256.018.006l85.319 85.308L426.675 0 512 85.325l-85.325 85.344-85.344-85.344zm-170.656 0l-85.343 85.344L0 85.325 85.332 0l85.343 85.325z"/></svg></span>
         <span class="tidp-query-arrow">→</span>
-        <input type="text" class="tidp-query" spellcheck="false" autocomplete="off" />
+        <input type="text" class="tidp-query" placeholder="Search Tidal tracks…" aria-label="Search Tidal tracks" spellcheck="false" autocomplete="off" />
         <button class="tidp-close" aria-label="Close" title="Close">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="15" height="15" stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
             <line x1="18" y1="6" x2="6" y2="18"/>
@@ -371,17 +392,28 @@ function openSearchPanel(
         </div>
         <ul class="tidp-results tidp-hidden"></ul>
         <div class="tidp-empty tidp-hidden">No tracks found.</div>
-        <div class="tidp-error tidp-hidden"></div>
+        <div class="tidp-error tidp-hidden">
+          <p class="tidp-error-message"></p>
+          <div class="tidp-error-actions">
+            <button type="button" class="tidp-btn-settings tidp-hidden">Open Settings</button>
+            <button type="button" class="tidp-btn-retry tidp-hidden">Retry</button>
+          </div>
+        </div>
       </div>
       <div class="tidp-body-overlay tidp-hidden">
         <div class="tidp-waveform"><span></span><span></span><span></span><span></span><span></span></div>
       </div>
+      <div class="tidp-toast tidp-hidden" role="status" aria-live="polite"></div>
     </div>
   `;
 
   document.body.appendChild(tidalPanel);
 
   player = createPlayer('tidp');
+  toast = createToastController(
+    tidalPanel.querySelector<HTMLElement>('.tidp-toast')!,
+    { hidden: 'tidp-hidden', error: 'tidp-toast-error', info: 'tidp-toast-info' },
+  );
 
   playbackStateListener = ((e: CustomEvent<{ trackId: string | null; state: string }>) => {
     if (!tidalPanel) return;
@@ -394,23 +426,64 @@ function openSearchPanel(
     removePanel();
   });
 
-  // Debounced re-search when the user edits the query
-  let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  const bodyEl = tidalPanel.querySelector<HTMLElement>('.tidp-body')!;
+  const overlay = tidalPanel.querySelector<HTMLElement>('.tidp-body-overlay')!;
+  const resultsEl = tidalPanel.querySelector<HTMLUListElement>('.tidp-results')!;
   const queryInput = tidalPanel.querySelector<HTMLInputElement>('.tidp-query')!;
+  const settingsBtn = tidalPanel.querySelector<HTMLButtonElement>('.tidp-btn-settings')!;
+  const retryBtn = tidalPanel.querySelector<HTMLButtonElement>('.tidp-btn-retry')!;
+
+  const runPanelSearch = (nextQuery: string) => {
+    if (!tidalPanel) return;
+    // Lock current height so panel doesn't shrink while searching
+    bodyEl.style.height = `${bodyEl.clientHeight}px`;
+    overlay.classList.remove('tidp-hidden');
+    void doSearch(nextQuery, bodyEl, overlay);
+  };
+
+  settingsBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    void openExtensionSettings();
+  });
+
+  retryBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const targetQuery = queryInput.value.trim() || lastQuery;
+    if (targetQuery.length >= 2 && targetQuery.length <= MAX_QUERY_LENGTH) {
+      runPanelSearch(targetQuery);
+    }
+  });
+
+  // Debounced re-search when the user edits the query, immediate on Enter
   queryInput.maxLength = MAX_QUERY_LENGTH;
   queryInput.value = query;
   queryInput.addEventListener('input', () => {
-    if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+    clearSearchDebounce();
+    const newQuery = queryInput.value.trim();
+    if (!tidalPanel) return;
+    if (newQuery.length < 2) {
+      showClearedQueryState(bodyEl, overlay);
+      return;
+    }
+    if (newQuery.length > MAX_QUERY_LENGTH) return;
     searchDebounceTimer = setTimeout(() => {
-      const newQuery = queryInput.value.trim();
-      if (!tidalPanel || newQuery.length < 2 || newQuery.length > MAX_QUERY_LENGTH) return;
-      const bodyEl = tidalPanel.querySelector<HTMLElement>('.tidp-body')!;
-      const overlay = tidalPanel.querySelector<HTMLElement>('.tidp-body-overlay')!;
-      // Lock current height so panel doesn't shrink while searching
-      bodyEl.style.height = `${bodyEl.clientHeight}px`;
-      overlay.classList.remove('tidp-hidden');
-      doSearch(newQuery, bodyEl, overlay);
+      searchDebounceTimer = null;
+      runPanelSearch(newQuery);
     }, 500);
+  });
+
+  queryInput.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    clearSearchDebounce();
+    const newQuery = queryInput.value.trim();
+    if (!tidalPanel) return;
+    if (newQuery.length < 2) {
+      showClearedQueryState(bodyEl, overlay);
+      return;
+    }
+    if (newQuery.length > MAX_QUERY_LENGTH) return;
+    runPanelSearch(newQuery);
   });
 
   // Close playlist picker when clicking elsewhere inside panel
@@ -426,9 +499,6 @@ function openSearchPanel(
     }
   });
 
-  const bodyEl = tidalPanel.querySelector<HTMLElement>('.tidp-body')!;
-  const overlay = tidalPanel.querySelector<HTMLElement>('.tidp-body-overlay')!;
-  const resultsEl = tidalPanel.querySelector<HTMLUListElement>('.tidp-results')!;
   bindTidalLinkDelegation(resultsEl, INLINE_TRACK_LIST_CLASSES.link);
 
   // Trigger expansion on next two frames (ensures initial styles are painted first)
@@ -461,13 +531,61 @@ function setPanelAura(artUrl: string | null): void {
   tidalPanel.classList.add('tidp-has-aura');
 }
 
+function showClearedQueryState(bodyEl?: HTMLElement, overlay?: HTMLElement): void {
+  searchSeq++;
+  lastQuery = '';
+  inlinePlaylistPicker.close();
+  if (!tidalPanel) return;
+  const loading = tidalPanel.querySelector('.tidp-loading')!;
+  const results = tidalPanel.querySelector<HTMLUListElement>('.tidp-results')!;
+  const empty = tidalPanel.querySelector<HTMLElement>('.tidp-empty')!;
+  const errorEl = tidalPanel.querySelector('.tidp-error')!;
+
+  setPanelAura(null);
+  results.innerHTML = '';
+  loading.classList.add('tidp-hidden');
+  results.classList.add('tidp-hidden');
+  errorEl.classList.add('tidp-hidden');
+  empty.textContent = 'Type at least 2 characters to search.';
+  empty.classList.remove('tidp-hidden');
+  if (bodyEl) bodyEl.style.height = '';
+  revealBody(bodyEl, overlay);
+}
+
+function showPanelError(rawError: unknown, status?: number, bodyEl?: HTMLElement, overlay?: HTMLElement): void {
+  if (!tidalPanel) return;
+  const friendly = toFriendlyError(rawError, status);
+  console.warn('[tidl] Search error:', friendly.diagnostic ?? rawError);
+
+  const errorEl = tidalPanel.querySelector<HTMLElement>('.tidp-error')!;
+  const messageEl = tidalPanel.querySelector<HTMLElement>('.tidp-error-message')!;
+  const settingsBtn = tidalPanel.querySelector<HTMLButtonElement>('.tidp-btn-settings')!;
+  const retryBtn = tidalPanel.querySelector<HTMLButtonElement>('.tidp-btn-retry')!;
+
+  setPanelAura(null);
+  messageEl.textContent = friendly.message;
+  messageEl.title = friendly.diagnostic ?? '';
+  settingsBtn.classList.toggle('tidp-hidden', !friendly.canOpenSettings);
+  retryBtn.classList.toggle('tidp-hidden', !friendly.canRetry);
+  errorEl.classList.remove('tidp-hidden');
+  revealBody(bodyEl, overlay);
+}
+
 async function doSearch(query: string, bodyEl?: HTMLElement, overlay?: HTMLElement): Promise<void> {
   const seq = ++searchSeq;
+  lastQuery = query;
   let searchResult: SearchResponse;
   try {
     searchResult = await chrome.runtime.sendMessage({ type: 'SEARCH', query }) as SearchResponse;
-  } catch {
-    if (seq === searchSeq) removePanel();
+  } catch (err) {
+    if (!tidalPanel || seq !== searchSeq) return;
+    const loading = tidalPanel.querySelector('.tidp-loading')!;
+    const results = tidalPanel.querySelector<HTMLUListElement>('.tidp-results')!;
+    const empty = tidalPanel.querySelector('.tidp-empty')!;
+    loading.classList.add('tidp-hidden');
+    results.classList.add('tidp-hidden');
+    empty.classList.add('tidp-hidden');
+    showPanelError(err, undefined, bodyEl, overlay);
     return;
   }
 
@@ -475,7 +593,7 @@ async function doSearch(query: string, bodyEl?: HTMLElement, overlay?: HTMLEleme
 
   const loading = tidalPanel.querySelector('.tidp-loading')!;
   const results = tidalPanel.querySelector<HTMLUListElement>('.tidp-results')!;
-  const empty = tidalPanel.querySelector('.tidp-empty')!;
+  const empty = tidalPanel.querySelector<HTMLElement>('.tidp-empty')!;
   const errorEl = tidalPanel.querySelector('.tidp-error')!;
 
   // Reset all states before revealing new content
@@ -484,11 +602,8 @@ async function doSearch(query: string, bodyEl?: HTMLElement, overlay?: HTMLEleme
   empty.classList.add('tidp-hidden');
   errorEl.classList.add('tidp-hidden');
 
-  if (searchResult.error) {
-    setPanelAura(null);
-    errorEl.textContent = searchResult.error;
-    errorEl.classList.remove('tidp-hidden');
-    revealBody(bodyEl, overlay);
+  if (searchResult?.error) {
+    showPanelError(searchResult.error, searchResult.status, bodyEl, overlay);
     return;
   }
 
@@ -496,6 +611,7 @@ async function doSearch(query: string, bodyEl?: HTMLElement, overlay?: HTMLEleme
 
   if (!tracks.length) {
     setPanelAura(null);
+    empty.textContent = 'No tracks found.';
     empty.classList.remove('tidp-hidden');
     revealBody(bodyEl, overlay);
     return;
@@ -532,7 +648,12 @@ export function renderTracks(tracks: Track[], listEl: HTMLUListElement): void {
 // ─── Actions ──────────────────────────────────────────────────────────────────
 
 export function toggleFavoriteInline(trackId: string, btn: HTMLButtonElement): Promise<void> {
-  return toggleFavoriteTrack(trackId, btn, INLINE_TRACK_LIST_CLASSES.favNoAnim);
+  return toggleFavoriteTrack(trackId, btn, INLINE_TRACK_LIST_CLASSES.favNoAnim, {
+    errorClass: INLINE_TRACK_LIST_CLASSES.favError,
+    onFeedback: (message, kind) => {
+      toast?.show(message, kind);
+    },
+  });
 }
 
 export function togglePlaylistPickerInline(

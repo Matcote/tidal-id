@@ -458,4 +458,59 @@ describe('createPlayer', () => {
     expect(player.getCurrentTrackId()).toBeNull();
     expect(mockPlay).not.toHaveBeenCalled();
   });
+
+  it('shows 30s preview badge and reason tooltip when actualAssetPresentation is PREVIEW', async () => {
+    const player = createPlayer('test');
+    const li = makeTrackLi('track-1');
+    container.appendChild(li);
+
+    await player.play('track-1', li);
+
+    dispatchPlayerEvent('media-product-transition', {
+      playbackContext: {
+        actualDuration: 30,
+        actualAssetPresentation: 'PREVIEW',
+        assetPresentation: 'PREVIEW',
+        previewReason: 'FULL_REQUIRES_SUBSCRIPTION',
+      },
+    });
+
+    const badge = container.querySelector<HTMLElement>('.test-player-badge')!;
+    expect(badge).not.toBeNull();
+    expect(badge.hidden).toBe(false);
+    expect(badge.textContent).toBe('30s preview');
+    expect(badge.title).toContain('subscription');
+    expect(container.querySelector('.test-player-bar')?.classList.contains('test-player-preview')).toBe(true);
+  });
+
+  it('shows generic Preview badge for non-30s preview and hides it for FULL tracks', async () => {
+    const player = createPlayer('test');
+    const li = makeTrackLi('track-1');
+    container.appendChild(li);
+
+    await player.play('track-1', li);
+
+    dispatchPlayerEvent('media-product-transition', {
+      playbackContext: {
+        actualDuration: 60,
+        actualAssetPresentation: 'PREVIEW',
+        previewReason: 'FULL_REQUIRES_PURCHASE',
+      },
+    });
+
+    const badge = container.querySelector<HTMLElement>('.test-player-badge')!;
+    expect(badge.hidden).toBe(false);
+    expect(badge.textContent).toBe('Preview');
+    expect(badge.title).toContain('purchase');
+
+    dispatchPlayerEvent('media-product-transition', {
+      playbackContext: {
+        actualDuration: 210,
+        actualAssetPresentation: 'FULL',
+      },
+    });
+
+    expect(badge.hidden).toBe(true);
+    expect(container.querySelector('.test-player-bar')?.classList.contains('test-player-preview')).toBe(false);
+  });
 });

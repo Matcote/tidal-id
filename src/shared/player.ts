@@ -54,6 +54,19 @@ function formatTime(seconds: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
+function formatPreviewTitle(reason?: string): string {
+  switch (reason) {
+    case 'FULL_REQUIRES_SUBSCRIPTION':
+      return 'Preview only — full track requires a Tidal subscription';
+    case 'FULL_REQUIRES_PURCHASE':
+      return 'Preview only — full track requires purchase';
+    case 'FULL_REQUIRES_HIGHER_ACCESS_TIER':
+      return 'Preview only — full track requires a higher Tidal tier';
+    default:
+      return 'Playing preview';
+  }
+}
+
 export function createPlayer(
   prefix: string,
 ): Player {
@@ -64,6 +77,7 @@ export function createPlayer(
   let fillEl: HTMLDivElement | null = null;
   let elapsedEl: HTMLSpanElement | null = null;
   let totalEl: HTMLSpanElement | null = null;
+  let previewBadgeEl: HTMLSpanElement | null = null;
   let currentArtEl: HTMLImageElement | null = null;
   let destroyed = false;
   let loadSeq = 0;
@@ -96,6 +110,11 @@ export function createPlayer(
     total.textContent = '0:00';
     totalEl = total;
 
+    const badge = document.createElement('span');
+    badge.className = `${prefix}-player-badge`;
+    badge.hidden = true;
+    previewBadgeEl = badge;
+
     const stopBtn = document.createElement('button');
     stopBtn.className = `${prefix}-player-stop`;
     stopBtn.setAttribute('aria-label', 'Stop');
@@ -106,7 +125,7 @@ export function createPlayer(
       stop();
     });
 
-    row.append(elapsed, track, total, stopBtn);
+    row.append(elapsed, track, total, badge, stopBtn);
     li.appendChild(row);
 
     // Seek on click
@@ -133,7 +152,25 @@ export function createPlayer(
       fillEl = null;
       elapsedEl = null;
       totalEl = null;
+      previewBadgeEl = null;
     }
+  }
+
+  function updatePreviewBadge(actualAssetPresentation?: string, previewReason?: string): void {
+    if (!previewBadgeEl) return;
+    const isPreview = actualAssetPresentation === 'PREVIEW';
+    if (!isPreview) {
+      previewBadgeEl.hidden = true;
+      previewBadgeEl.textContent = '';
+      previewBadgeEl.removeAttribute('title');
+      scrubBar?.classList.remove(`${prefix}-player-preview`);
+      return;
+    }
+    const isThirtySec = duration > 0 && duration <= 31;
+    previewBadgeEl.textContent = isThirtySec ? '30s preview' : 'Preview';
+    previewBadgeEl.title = formatPreviewTitle(previewReason);
+    previewBadgeEl.hidden = false;
+    scrubBar?.classList.add(`${prefix}-player-preview`);
   }
 
   // --- Progress ---
@@ -182,6 +219,7 @@ export function createPlayer(
     const ctx = detail.playbackContext;
     duration = ctx.actualDuration;
     if (totalEl) totalEl.textContent = formatTime(duration);
+    updatePreviewBadge(ctx.actualAssetPresentation, ctx.previewReason);
   }
 
   function onEnded(): void {

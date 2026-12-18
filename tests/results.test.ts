@@ -20,18 +20,29 @@ vi.mock('@tidal-music/player', () => ({
 
 import type {
   renderTracks as RenderTracks,
+  runSearch as RunSearch,
   toggleFavorite as ToggleFavorite,
   togglePlaylistPicker as TogglePlaylistPicker,
 } from '../src/results/results';
 
 // results.ts has top-level DOM queries — set up HTML before importing the module
 const HTML = `
+  <header>
+    <span class="logo">tIDl</span>
+    <span class="query-arrow" aria-hidden="true">→</span>
+    <input id="query-input" class="query-input" type="text" placeholder="Search Tidal tracks…" aria-label="Search Tidal tracks" />
+  </header>
   <div id="state-loading" class="hidden"></div>
-  <div id="state-empty" class="hidden"></div>
-  <div id="state-error" class="hidden"></div>
-  <div id="error-message"></div>
+  <div id="state-empty" class="hidden"><p id="empty-message">No tracks found.</p></div>
+  <div id="state-error" class="hidden">
+    <p id="error-message"></p>
+    <div class="error-actions">
+      <button type="button" id="settings-btn" class="hidden">Open Settings</button>
+      <button type="button" id="retry-btn" class="hidden">Retry</button>
+    </div>
+  </div>
   <ul id="results-list"></ul>
-  <span id="query-label"></span>
+  <div id="action-toast" class="action-toast hidden"></div>
   <div id="playlist-picker" class="hidden">
     <ul id="playlist-list"></ul>
   </div>
@@ -40,6 +51,7 @@ const HTML = `
 let toggleFavorite: typeof ToggleFavorite;
 let togglePlaylistPicker: typeof TogglePlaylistPicker;
 let renderTracks: typeof RenderTracks;
+let runSearch: typeof RunSearch;
 
 // Playlists module state — manipulated via the exported togglePlaylistPicker
 // The module's `playlists` array is only populated from init(), but we can
@@ -54,6 +66,7 @@ beforeAll(async () => {
   toggleFavorite = mod.toggleFavorite;
   togglePlaylistPicker = mod.togglePlaylistPicker;
   renderTracks = mod.renderTracks;
+  runSearch = mod.runSearch;
 });
 
 beforeEach(() => {
@@ -169,5 +182,67 @@ describe('renderTracks security', () => {
       'https://tidal.com/track/123%22%3E%3Cimg%20src%3Dx%20onerror%3Dalert(1)%3E',
     );
     expect(list.querySelector<HTMLImageElement>('.track-art')!.src).toContain('data:image/svg+xml');
+  });
+});
+
+describe('results search ergonomics and recovery CTAs', () => {
+  it('supports Enter to re-search, persists tidlQuery, and clears below 2 chars', async () => {
+    const sendMock = chrome.runtime.sendMessage as ReturnType<typeof vi.fn>;
+    const sessionSetMock = chrome.storage.session.set as ReturnType<typeof vi.fn>;
+    sessionSetMock.mockResolvedValue(undefined);
+    sendMock.mockImplementation((msg: { type: string }) => {
+      if (msg.type === 'SEARCH') {
+        return Promise.resolve({
+          data: { id: 's1', type: 'searchResults', relationships: { tracks: { data: [{ id: 't1', type: 'tracks' }] } } },
+          included: [{ id: 't1', type: 'tracks', attributes: { title: 'Teardrop', duration: 'PT5M30S' }, relationships: { artists: { data: [] }, albums: { data: [] } } }],
+        });
+      }
+      return Promise.resolve({ trackIds: [] });
+    });
+
+    const input = document.getElementById('query-input') as HTMLInputElement;
+    input.value = 'Massive Attack';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(sessionSetMock).toHaveBeenCalledWith({ tidlQuery: 'Massive Attack' });
+    expect(sendMock).toHaveBeenCalledWith({ type: 'SEARCH', query: 'Massive Attack' });
+    expect(document.getElementById('results-list')?.textContent).toContain('Teardrop');
+
+    input.value = '';
+    input.dispatchEvent(new Event('input'));
+    expect(document.getElementById('state-empty')?.classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('empty-message')?.textContent).toContain('at least 2 characters');
+  });
+
+  it('shows Settings button on auth error and Retry button on server error', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const sendMock = chrome.runtime.sendMessage as ReturnType<typeof vi.fn>;
+
+    sendMock.mockResolvedValueOnce({ error: 'Not authenticated' });
+    await runSearch('Burial');
+
+    const settingsBtn = document.getElementById('settings-btn') as HTMLButtonElement;
+    const retryBtn = document.getElementById('retry-btn') as HTMLButtonElement;
+    expect(settingsBtn.classList.contains('hidden')).toBe(false);
+    expect(retryBtn.classList.contains('hidden')).toBe(true);
+
+    sendMock.mockClear();
+    sendMock.mockResolvedValue({ ok: true });
+    settingsBtn.click();
+    expect(sendMock).toHaveBeenCalledWith({ type: 'OPEN_OPTIONS' });
+
+    sendMock.mockResolvedValueOnce({ error: 'API error 502', status: 502 });
+    await runSearch('Burial');
+    expect(settingsBtn.classList.contains('hidden')).toBe(true);
+    expect(retryBtn.classList.contains('hidden')).toBe(false);
+    warnSpy.mockRestore();
+  });
+
+  it('closes popup window on Escape when picker is closed', () => {
+    const closeSpy = vi.spyOn(window, 'close').mockImplementation(() => {});
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+    closeSpy.mockRestore();
   });
 });

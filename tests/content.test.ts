@@ -402,4 +402,92 @@ describe('search panel listeners and race conditions', () => {
     await flushPromises();
     expect(document.querySelector('.tidp-btn-fav')?.classList.contains('favorited')).toBe(false);
   });
+
+  it('adds placeholder/aria-label, searches immediately on Enter cancelling debounce, and clears below 2 chars', async () => {
+    vi.useFakeTimers();
+    (chrome.storage.local.get as ReturnType<typeof vi.fn>).mockResolvedValue({ selectionPopup: true });
+    const sendMock = chrome.runtime.sendMessage as ReturnType<typeof vi.fn>;
+    sendMock.mockImplementation((msg: { type: string; query?: string }) => {
+      if (msg.type === 'SEARCH') return Promise.resolve(makeSearchResponse('t-1', `Result for ${msg.query}`));
+      return Promise.resolve({ trackIds: [] });
+    });
+
+    triggerSelection('Initial query', 3);
+    await vi.advanceTimersByTimeAsync(10);
+    document.getElementById('tidl-popup')!.click();
+    await flushPromises();
+
+    const input = document.querySelector<HTMLInputElement>('.tidp-query')!;
+    expect(input.placeholder).toBeTruthy();
+    expect(input.getAttribute('aria-label')).toBeTruthy();
+
+    sendMock.mockClear();
+    input.value = 'Boards of Canada';
+    input.dispatchEvent(new Event('input'));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await flushPromises();
+
+    expect(sendMock).toHaveBeenCalledWith({ type: 'SEARCH', query: 'Boards of Canada' });
+    expect(document.querySelector('.tidp-results')?.textContent).toContain('Result for Boards of Canada');
+
+    // Advancing past debounce should NOT trigger a duplicate search
+    sendMock.mockClear();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(sendMock).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'SEARCH' }));
+
+    // Clearing below 2 chars clears stale results intentionally
+    input.value = 'a';
+    input.dispatchEvent(new Event('input'));
+    expect(document.querySelector('.tidp-results')?.classList.contains('tidp-hidden')).toBe(true);
+    expect(document.querySelector('.tidp-empty')?.classList.contains('tidp-hidden')).toBe(false);
+    expect(document.querySelector('.tidp-empty')?.textContent).toContain('at least 2 characters');
+  });
+
+  it('shows Settings CTA sending OPEN_OPTIONS for auth errors and Retry CTA for transient errors', async () => {
+    vi.useFakeTimers();
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    (chrome.storage.local.get as ReturnType<typeof vi.fn>).mockResolvedValue({ selectionPopup: true });
+    const sendMock = chrome.runtime.sendMessage as ReturnType<typeof vi.fn>;
+    sendMock.mockImplementation((msg: { type: string }) => {
+      if (msg.type === 'SEARCH') return Promise.resolve({ error: 'Not authenticated' });
+      return Promise.resolve({ ok: true });
+    });
+
+    triggerSelection('Radiohead', 3);
+    await vi.advanceTimersByTimeAsync(10);
+    document.getElementById('tidl-popup')!.click();
+    await flushPromises();
+
+    const settingsBtn = document.querySelector<HTMLButtonElement>('.tidp-btn-settings')!;
+    const retryBtn = document.querySelector<HTMLButtonElement>('.tidp-btn-retry')!;
+    expect(settingsBtn.classList.contains('tidp-hidden')).toBe(false);
+    expect(retryBtn.classList.contains('tidp-hidden')).toBe(true);
+    expect(document.querySelector('.tidp-error-message')?.textContent).toContain('Settings');
+
+    sendMock.mockClear();
+    settingsBtn.click();
+    expect(sendMock).toHaveBeenCalledWith({ type: 'OPEN_OPTIONS' });
+
+    // Now simulate transient 503 error and verify Retry works
+    sendMock.mockImplementation((msg: { type: string }) => {
+      if (msg.type === 'SEARCH') return Promise.resolve({ error: 'API error 503', status: 503 });
+      return Promise.resolve({ trackIds: [] });
+    });
+    const input = document.querySelector<HTMLInputElement>('.tidp-query')!;
+    input.value = 'Portishead';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await flushPromises();
+
+    expect(settingsBtn.classList.contains('tidp-hidden')).toBe(true);
+    expect(retryBtn.classList.contains('tidp-hidden')).toBe(false);
+
+    sendMock.mockImplementation((msg: { type: string }) => {
+      if (msg.type === 'SEARCH') return Promise.resolve(makeSearchResponse('t-ok', 'Glory Box'));
+      return Promise.resolve({ trackIds: [] });
+    });
+    retryBtn.click();
+    await flushPromises();
+    expect(document.querySelector('.tidp-results')?.textContent).toContain('Glory Box');
+    warnSpy.mockRestore();
+  });
 });

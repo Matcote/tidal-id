@@ -97,6 +97,10 @@ chrome.runtime.onMessage.addListener((rawMsg: unknown, sender, sendResponse) => 
         (err) => sendResponse({ error: formatError(err) }),
       );
       return true;
+    case 'OPEN_OPTIONS':
+      chrome.runtime.openOptionsPage();
+      sendResponse({ ok: true });
+      return false;
     case 'SEARCH':
       handleSearch(msg.query).then(sendResponse);
       return true;
@@ -166,6 +170,8 @@ export function validateExtensionMessage(
         message: { type: 'ADD_TO_PLAYLIST', trackId: value['trackId'], playlistId: value['playlistId'] },
       };
     }
+    case 'OPEN_OPTIONS':
+      return { ok: true, message: { type: 'OPEN_OPTIONS' } };
     case 'DEV_RELOAD_EXTENSION':
       return { ok: true, message: { type: 'DEV_RELOAD_EXTENSION' } };
     default:

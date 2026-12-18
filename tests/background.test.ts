@@ -59,6 +59,13 @@ describe('validateExtensionMessage', () => {
     expect(result).toEqual({ ok: false, error: 'Invalid playlist id' });
   });
 
+  it('accepts OPEN_OPTIONS messages', () => {
+    expect(bg.validateExtensionMessage({ type: 'OPEN_OPTIONS' })).toEqual({
+      ok: true,
+      message: { type: 'OPEN_OPTIONS' },
+    });
+  });
+
   it('rejects messages from another extension id', () => {
     const result = bg.validateExtensionMessage(
       { type: 'GET_FAVORITES' },

@@ -6,6 +6,7 @@ export type ExtensionMessage =
   | { type: 'REMOVE_FAVORITE'; trackId: string }
   | { type: 'ADD_TO_PLAYLIST'; trackId: string; playlistId: string }
   | { type: 'OPEN_RESULTS'; query: string }
+  | { type: 'OPEN_OPTIONS' }
   | { type: 'GET_FAVORITES'; forceRefresh?: boolean }
   | { type: 'DEV_RELOAD_EXTENSION' };
 
@@ -27,8 +28,8 @@ export interface TidalJsonApiResource {
   attributes?: Record<string, unknown>;
   relationships?: Record<string, { data?: Array<{ id: string; type: string }>; links?: unknown } | undefined>;
 }
-export interface SearchResponse { error?: string; data?: TidalJsonApiResource | TidalJsonApiResource[]; included?: TidalJsonApiResource[] }
-export interface PlaylistsResponse { error?: string; data?: TidalJsonApiResource[] }
+export interface SearchResponse { error?: string; status?: number; data?: TidalJsonApiResource | TidalJsonApiResource[]; included?: TidalJsonApiResource[] }
+export interface PlaylistsResponse { error?: string; status?: number; data?: TidalJsonApiResource[] }
 export interface MutationResponse {
   ok?: true;
   error?: string;
@@ -36,7 +37,7 @@ export interface MutationResponse {
   url?: string;
   details?: Record<string, unknown>;
 }
-export interface FavoritesResponse { error?: string; trackIds?: string[] }
+export interface FavoritesResponse { error?: string; status?: number; trackIds?: string[] }
 // Chrome storage
 export interface LocalStorage {
   tidalUsername?: string; countryCode?: string; selectionPopup?: boolean;
