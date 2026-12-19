@@ -11,10 +11,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 TypeScript sources live in `src/`. Build to `dist/` before loading in Chrome:
 
 ```
-npm run dev        # watch, launch Chrome with dist/, hot-swap CSS, auto-reload JS changes
-npm run dev:chrome # same dev loop using the normal Chrome profile/extensions
+npm run dev        # build, open Chrome with the extension loaded, reload on every change
 npm run build      # compile once for production/load-unpacked
 npm run typecheck  # type-check sources and tests (no output)
+npm test           # run tests
 ```
 
 Load the extension from `dist/` (not the project root):
@@ -23,41 +23,32 @@ Load the extension from `dist/` (not the project root):
 2. Enable "Developer mode"
 3. Click "Load unpacked" → select the `dist/` directory
 
-For daily development, prefer `npm run dev`; it reloads the extension and target pages automatically. For a manual production-style check, run `npm run build` then click the reload button on the extension card in `chrome://extensions`. Content script changes also require refreshing the target tab in that manual flow.
+For daily development, prefer `npm run dev`: it loads `dist/` into a dedicated Chrome profile (`.tidl-chrome-profile/`) and reloads the extension and open pages by itself. To use your normal profile, run `npm run build`, click the reload button on the extension card, and refresh the target tab.
 
 ## Architecture
 
-The extension has three main execution contexts that communicate via Chrome runtime messages, plus a search UI shared by two of them:
+There is one search page. The content script shows it in an iframe next to the selection, and the context menu opens it in its own window. Change search behavior, markup or styles there, once.
 
-### 1. Content Script (`src/content.ts` → `dist/content.js` + `content.css`)
-Injected into every webpage. Responsibilities:
-- Detects intentional text selections (distinguishes drag/double-click/triple-click from accidental stale selections)
-- Shows a floating popup button near selected text
-- Morphs the popup into a 400×337px inline search panel via CSS animation
-- Fills the panel with the shared search view and owns its placement and dismissal
+### Search Page (`search/` + `src/search/`)
+An extension page that calls Tidal directly, so there is no message protocol. The query arrives as `?q=`.
+- `search.ts`: states (loading/results/message), debounce, stale-response checks, toast, closing
+- `track-list.ts`: track rows and favorites; `playlist-picker.ts`: the "Add to playlist" popover, placed by CSS anchor positioning
+- `player.ts`: preview playback and scrub bar. Imported on first play, because the SDK is over 1 MB
+- `tidal.ts`: every Tidal API call. Returns plain objects and throws `TidalError`; `errors.ts` turns any error into a message and an action
+- `tracks.ts`: JSON:API resources → `Track`; `links.ts`: links that open the Tidal app, or tidal.com
 
-### 2. Background Service Worker (`src/background.ts` → `dist/background.js`)
-Handles all privileged operations:
-- **OAuth 2.0 + PKCE**: Full authentication flow using `chrome.identity`
-- **Token lifecycle**: `@tidal-music/auth` stores and refreshes tokens; `getValidToken()` is a thin wrapper around it
-- **Tidal API**: All calls go through the typed `@tidal-music/api` client wrapper, which injects the Bearer token
-- **Context menu**: Creates "Search in Tidal" right-click menu for selected text
-- **Message routing**: Listens for messages from content script and results popup, dispatches to handler functions
+### Content Script (`src/content.ts` + `content.css`)
+Injected into every webpage, so keep it tiny: no SDKs and no search code.
+- Shows a button next to intentional selections (drag or multi-click), then replaces it with a panel holding the iframe
+- The frame loads through `use_dynamic_url` inside a closed shadow root, so sites can't embed the search page and trick users into clicking it. Keep both
+- `credentialless` lets the frame load on cross-origin isolated sites. Sandboxed pages can't run it, so no button is offered there
+- The frame asks to be closed with `postMessage(CLOSE_PANEL_MESSAGE)`, accepted only from that frame
 
-### 3. Options Page + Results Popup (`src/options/options.ts`, `src/results/results.ts`)
-- `options/`: OAuth login UI, username display, toggle for selection popup behavior — stores settings in `chrome.storage.local`
-- `results/`: Standalone 500×620px search window launched by context menu (vs. the inline panel launched by text selection). A thin host for the shared search view
+### Background (`src/background.ts`)
+Opens the search window from the context menu, and Settings from the toolbar icon.
 
-### 4. Shared Search View (`src/shared/search-view.ts`)
-The whole search UI, used by both the inline panel and the results window. Change search behavior or markup here, once:
-- `search-view.ts`: markup, states (loading/results/empty/error), debounce, stale-response checks, favorites loading
-- `track-list.ts`: track rows, favorite toggle, playlist picker, toast; `player.ts`: preview playback and scrub bar
-- Styles live in `content.css` under `tidp-` class names. `results/results.css` loads after it and only holds full-window layout overrides
-- Other utilities in `src/shared/`: `types.ts` (interfaces), `constants.ts` (API URLs and public client ID), `tracks.ts` (extractTracks, formatDuration), `errors.ts` (friendly error messages), `utils.ts` (openTidalLink)
-
-### Message Protocol
-Content script → background: `{ type: "SEARCH" | "GET_PLAYLISTS" | "ADD_FAVORITE" | "REMOVE_FAVORITE" | "ADD_TO_PLAYLIST" | "GET_FAVORITES" | "OPEN_OPTIONS", ... }` (typed as `ExtensionMessage` discriminated union in `src/shared/types.ts`)
-Background stores transient search queries in `chrome.storage.session` key `tidlQuery` for the results popup to pick up.
+### Options Page (`src/options/options.ts`)
+OAuth 2.0 + PKCE login through `chrome.identity`, with a popup window fallback, and the selection button setting. `src/shared/auth.ts` wraps `@tidal-music/auth`, which stores and refreshes tokens for this page and the search page.
 
 ### Chrome Storage Keys
 | Key | Purpose |
@@ -65,8 +56,7 @@ Background stores transient search queries in `chrome.storage.session` key `tidl
 | `tidl-auth`, `clientUniqueKey` | OAuth credentials (managed by `@tidal-music/auth`) and per-install device key |
 | `tidalUsername`, `countryCode` | User identity |
 | `favoritedTrackIds`, `favoritesLastFetched` | Favorites cache (5 minutes) |
-| `playlistsCache` | Last good playlists, used only when a refresh fails |
-| `selectionPopup` | Whether popup appears on text selection |
+| `selectionPopup` | Whether the button appears on text selection |
 
 ### Tidal API
 Uses `https://openapi.tidal.com/v2/` (JSON:API format). Full reference: https://tidal-music.github.io/tidal-api-reference/
@@ -77,7 +67,7 @@ Uses `https://openapi.tidal.com/v2/` (JSON:API format). Full reference: https://
 - `tracks?filter[id]=...&include=artists,albums` — search result track metadata hydration
 - `albums?filter[id]=...&include=coverArt` — album artwork hydration for hydrated search tracks
 - `playlists?filter[owners.id]=me` — list playlists owned by the authenticated user (returns full resources with `attributes.name`)
-- `userCollectionTracks/me/relationships/items` — list, add and remove favorites. Adds can return an error even when the track was saved, so the UI re-reads favorites before reporting a failure
+- `userCollectionTracks/me/relationships/items` — list, add and remove favorites. Adds can return an error even when the track was saved, so `setFavorite` re-reads favorites before reporting a failure
 - `playlists/{playlistId}/relationships/items` — add to playlist
 
 OAuth tokens come from `https://auth.tidal.com/v1/oauth2/token`.

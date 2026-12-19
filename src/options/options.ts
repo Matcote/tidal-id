@@ -174,8 +174,8 @@ disconnectBtn.addEventListener('click', async () => {
     'countryCode',
     'favoritedTrackIds',
     'favoritesLastFetched',
-    'playlistsCache',
     // No longer written, but may remain from older versions.
+    'playlistsCache',
     'accessToken',
     'refreshToken',
     'expiresAt',

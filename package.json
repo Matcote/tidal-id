@@ -4,9 +4,7 @@
   "private": true,
   "scripts": {
     "build": "node build.js",
-    "dev": "node scripts/dev-extension.js",
-    "dev:chrome": "node scripts/dev-extension.js --default-profile",
-    "dev:chrome:restart": "node scripts/dev-extension.js --default-profile --restart-chrome",
+    "dev": "node scripts/dev.js",
     "package": "node scripts/package.js",
     "release:scan": "node scripts/release-scan.js",
     "typecheck": "tsc --noEmit",

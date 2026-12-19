@@ -37,61 +37,38 @@ You need your own Tidal OAuth client ID to build from source. The extension uses
    - Enable **Developer mode**
    - Click **Load unpacked** → select the `dist/` directory
 
-After editing source files, run `npm run build` and click the reload button on the extension card. Content script changes also require refreshing the target tab.
+For day-to-day work, use `npm run dev` instead (below).
 
 ## Development
 
 ```bash
-npm run dev        # watch, launch Chrome with dist/, hot-swap CSS, auto-reload JS changes
-npm run dev:chrome # same dev loop, using your normal Chrome profile/extensions
+npm run dev        # build, open Chrome with the extension loaded, reload on every change
 npm run typecheck  # type-check only
 npm test           # run tests
 npm run package    # build, scan release artifacts, and create releases/tidl-<version>.zip
 ```
 
-`npm run dev` opens a dedicated Chrome profile from `.tidl-chrome-profile/`,
-loads the unpacked extension from `dist/`, and keeps a tiny local reload server
-running. Content CSS changes apply without reloading the tab; TypeScript,
-HTML, manifest, icon, or font changes reload the extension and inspected pages.
-
-Useful variants:
+`npm run dev` uses its own Chrome profile in `.tidl-chrome-profile/`, so it starts
+without your normal extensions or sign-ins. Anything you set up there persists.
 
 ```bash
-npm run dev -- --url=https://example.com/some-test-page
-npm run dev -- --no-browser
-npm run dev:chrome
-npm run dev:chrome:restart
-npm run dev -- --default-profile --profile-directory="Profile 1"
-npm run dev -- --user-data-dir=/path/to/chrome-profile
-TIDL_DEV_PORT=8790 npm run dev
+npm run dev -- https://example.com/some-test-page
 CHROME_PATH="/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary" npm run dev
 ```
 
-By default, `npm run dev` uses a separate `.tidl-chrome-profile/` profile. That
-keeps extension development isolated, but it starts without your normal Chrome
-extensions or login state. Any extensions you install into that dev profile will
-persist.
-
-Use `--default-profile` if you want your normal Chrome extensions and sessions.
-Close existing Chrome windows first; Chrome only applies `--load-extension` and
-remote debugging flags when it starts a fresh browser process.
-On macOS, `npm run dev:chrome:restart` does that quit-and-reopen step for you.
+To use your normal Chrome profile, run `npm run build`, click the reload button on the
+extension card, and refresh the target tab.
 
 ### Tidal auth during development
 
-Tidal OAuth redirects are tied to the current Chrome extension ID. A fresh dev
-profile can give the unpacked extension a different ID than your normal profile,
-so auth may fail with `Authorization page could not be loaded`.
-
-If that happens, open the options page console and copy the logged Redirect URI,
-then add it to your Tidal developer app. It looks like:
+Tidal OAuth redirects are tied to the extension ID, which Chrome derives from the path of
+`dist/`. If login fails with `Authorization page could not be loaded`, open the options
+page console, copy the logged Redirect URI, and add it to your Tidal developer app. It
+looks like:
 
 ```text
 https://<extension-id>.chromiumapp.org/
 ```
-
-Using `npm run dev:chrome:restart` usually avoids this if your normal Chrome
-profile already has the registered unpacked-extension ID.
 
 If Chrome's built-in auth window still fails, tIDl falls back to opening Tidal
 login in a normal Chrome popup and captures the final chromiumapp redirect from
@@ -109,7 +86,7 @@ publisher connection. See [release setup, validation, and recovery](docs/release
 
 ## Release security checks
 
-Do not publish an old zip from `releases/`. Run `npm run package` from a clean tree and use the newly generated zip. Packaging fails if release artifacts contain source maps, source-map references, the dev reload URL marker, the client-secret env marker, or the configured `TIDAL_CLIENT_SECRET` value from your local environment.
+Do not publish an old zip from `releases/`. Run `npm run package` from a clean tree and use the newly generated zip. Packaging fails if release artifacts contain source maps, source-map references, the client-secret env marker, or the configured `TIDAL_CLIENT_SECRET` value from your local environment.
 
 If a client secret has ever been built into `dist/` or a release zip, rotate or recreate that TIDAL app credential before submitting a public release.
 
@@ -126,8 +103,6 @@ errors are returned immediately. Track metadata and artwork are hydrated through
 
 The API SDK types and regression tests follow the
 [current TIDAL API reference](https://tidal-music.github.io/tidal-api-reference/).
-After updating, rebuild and reload the unpacked extension in Chrome to replace
-the background worker.
 
 ## License
 

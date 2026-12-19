@@ -62,15 +62,17 @@ vi.mock('../../src/shared/auth', () => ({
 }));
 
 // Dynamic import so the mock is in place first
-const { createPlayer } = await import('../../src/shared/player');
+const { createPlayer } = await import('../../src/search/player');
 
-function makeTrackLi(trackId: string): HTMLLIElement {
+function makeTrackLi(_trackId: string): HTMLLIElement {
   const li = document.createElement('li');
   const img = document.createElement('img');
-  img.className = 'tidp-art';
+  img.className = 'art';
   li.appendChild(img);
   return li;
 }
+
+const onChange = vi.fn();
 
 describe('createPlayer', () => {
   let container: HTMLUListElement;
@@ -93,7 +95,7 @@ describe('createPlayer', () => {
   });
 
   it('calls load and play with correct MediaProduct', async () => {
-    const player = createPlayer();
+    const player = createPlayer(onChange);
     const li = makeTrackLi('track-1');
     container.appendChild(li);
 
@@ -109,7 +111,7 @@ describe('createPlayer', () => {
   });
 
   it('inserts scrub bar after the track li', async () => {
-    const player = createPlayer();
+    const player = createPlayer(onChange);
     const li = makeTrackLi('track-1');
     container.appendChild(li);
 
@@ -117,11 +119,11 @@ describe('createPlayer', () => {
 
     const scrubBar = li.nextElementSibling;
     expect(scrubBar).not.toBeNull();
-    expect(scrubBar!.classList.contains('tidp-player-bar')).toBe(true);
+    expect(scrubBar!.classList.contains('player')).toBe(true);
   });
 
   it('toggles pause when same track is playing', async () => {
-    const player = createPlayer();
+    const player = createPlayer(onChange);
     const li = makeTrackLi('track-1');
     container.appendChild(li);
 
@@ -133,7 +135,7 @@ describe('createPlayer', () => {
   });
 
   it('toggles resume when same track is paused', async () => {
-    const player = createPlayer();
+    const player = createPlayer(onChange);
     const li = makeTrackLi('track-1');
     container.appendChild(li);
 
@@ -147,63 +149,54 @@ describe('createPlayer', () => {
   });
 
   it('switches tracks when different track is played', async () => {
-    const player = createPlayer();
+    const player = createPlayer(onChange);
     const li1 = makeTrackLi('track-1');
     const li2 = makeTrackLi('track-2');
     container.append(li1, li2);
 
     await player.play('track-1', li1);
+    mockGetAssetPosition.mockReturnValueOnce(12);
+    // Like the SDK, which ends the previous track while it loads the next one
+    mockLoad.mockImplementationOnce(() => {
+      dispatchPlayerEvent('ended', { reason: 'skip', mediaProduct: { productId: 'track-1' } });
+      return Promise.resolve();
+    });
     await player.play('track-2', li2);
+    expect(mockPlay).toHaveBeenCalledTimes(2);
+    expect(li2.nextElementSibling?.querySelector('.player-time')?.textContent).toBe('0:00'); // Not track 1's time
 
     expect(mockLoad).toHaveBeenCalledTimes(2);
     expect(mockLoad).toHaveBeenLastCalledWith(expect.objectContaining({ productId: 'track-2' }));
 
     // Scrub bar moved to after li2
-    expect(li2.nextElementSibling?.classList.contains('tidp-player-bar')).toBe(true);
+    expect(li2.nextElementSibling?.classList.contains('player')).toBe(true);
     // Old scrub bar removed
     expect(li1.nextElementSibling).toBe(li2);
   });
 
-  it('adds playing class to art element', async () => {
-    const player = createPlayer();
-    const li = document.createElement('li');
-    const img = document.createElement('img');
-    img.className = 'tidp-art';
-    li.appendChild(img);
+  it.each(['completed', 'error'])('closes the scrub bar when the track ends as %s', async (reason) => {
+    const player = createPlayer(onChange);
+    const li = makeTrackLi('track-1');
     container.appendChild(li);
-
     await player.play('track-1', li);
-    expect(img.classList.contains('tidp-art-playing')).toBe(true);
+    dispatchPlayerEvent('ended', { reason, mediaProduct: { productId: 'track-1' } });
+    expect(container.querySelector('.player')).toBeNull();
   });
 
   it('stop removes scrub bar and resets state', async () => {
-    const player = createPlayer();
+    const player = createPlayer(onChange);
     const li = makeTrackLi('track-1');
     container.appendChild(li);
 
     await player.play('track-1', li);
     player.stop();
 
-    expect(container.querySelector('.tidp-player-bar')).toBeNull();
+    expect(container.querySelector('.player')).toBeNull();
     expect(mockReset).toHaveBeenCalled();
   });
 
-  it('destroy cleans up event listeners', async () => {
-    const player = createPlayer();
-    const li = makeTrackLi('track-1');
-    container.appendChild(li);
-
-    await player.play('track-1', li);
-    player.destroy();
-
-    expect(mockEvents.removeEventListener).toHaveBeenCalledWith('playback-state-change', expect.any(Function));
-    expect(mockEvents.removeEventListener).toHaveBeenCalledWith('media-product-transition', expect.any(Function));
-    expect(mockEvents.removeEventListener).toHaveBeenCalledWith('ended', expect.any(Function));
-    expect(container.querySelector('.tidp-player-bar')).toBeNull();
-  });
-
   it('scrub bar click calls seek with correct position', async () => {
-    const player = createPlayer();
+    const player = createPlayer(onChange);
     const li = makeTrackLi('track-1');
     container.appendChild(li);
 
@@ -215,7 +208,7 @@ describe('createPlayer', () => {
       mediaProduct: { productId: 'track-1' },
     });
 
-    const trackBar = container.querySelector('.tidp-player-track') as HTMLElement;
+    const trackBar = container.querySelector('.player-scrubber') as HTMLElement;
     expect(trackBar).not.toBeNull();
 
     // Mock getBoundingClientRect for the track bar
@@ -227,20 +220,9 @@ describe('createPlayer', () => {
     expect(mockSeek).toHaveBeenCalledWith(100); // 50% of 200s
   });
 
-  it('does not play after destroy', async () => {
-    const player = createPlayer();
-    player.destroy();
-
-    const li = makeTrackLi('track-1');
-    container.appendChild(li);
-    await player.play('track-1', li);
-
-    expect(mockLoad).not.toHaveBeenCalled();
-  });
-
   it('does not play if credentials have no token', async () => {
     mockGetCredentials.mockResolvedValue({ token: '', clientId: '', userId: '', requestedScopes: [] });
-    const player = createPlayer();
+    const player = createPlayer(onChange);
     const li = makeTrackLi('track-1');
     container.appendChild(li);
 
@@ -249,63 +231,35 @@ describe('createPlayer', () => {
     expect(mockLoad).not.toHaveBeenCalled();
   });
 
-  it('dispatches tidl-playback-state event on state change', async () => {
-    const player = createPlayer();
+  it('reports the playing track, and null when paused or stopped', async () => {
+    const player = createPlayer(onChange);
     const li = makeTrackLi('track-1');
     container.appendChild(li);
-
     await player.play('track-1', li);
-
-    const received: { trackId: string | null; state: string }[] = [];
-    document.addEventListener('tidl-playback-state', ((e: CustomEvent) => {
-      received.push(e.detail);
-    }) as EventListener);
 
     dispatchPlayerEvent('playback-state-change', { state: 'PLAYING' });
-
-    expect(received).toHaveLength(1);
-    expect(received[0]).toEqual({ trackId: 'track-1', state: 'PLAYING' });
-  });
-
-  it('dispatches tidl-playback-state with IDLE on stop', async () => {
-    const player = createPlayer();
-    const li = makeTrackLi('track-1');
-    container.appendChild(li);
-
-    await player.play('track-1', li);
-
-    const received: { trackId: string | null; state: string }[] = [];
-    document.addEventListener('tidl-playback-state', ((e: CustomEvent) => {
-      received.push(e.detail);
-    }) as EventListener);
-
+    expect(onChange).toHaveBeenLastCalledWith('track-1');
+    dispatchPlayerEvent('playback-state-change', { state: 'NOT_PLAYING' });
+    expect(onChange).toHaveBeenLastCalledWith(null);
+    dispatchPlayerEvent('playback-state-change', { state: 'PLAYING' });
     player.stop();
-
-    expect(received).toHaveLength(1);
-    expect(received[0]).toEqual({ trackId: 'track-1', state: 'IDLE' });
+    expect(onChange).toHaveBeenLastCalledWith(null);
   });
 
   it('catches load() errors and resets UI state cleanly', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     mockLoad.mockRejectedValueOnce(new Error('DRM error'));
 
-    const player = createPlayer();
+    const player = createPlayer(onChange);
     const li = makeTrackLi('track-1');
     container.appendChild(li);
 
-    const received: { trackId: string | null; state: string }[] = [];
-    const listener = ((e: CustomEvent) => {
-      received.push(e.detail);
-    }) as EventListener;
-    document.addEventListener('tidl-playback-state', listener);
-
     await expect(player.play('track-1', li)).resolves.toBeUndefined();
 
-    document.removeEventListener('tidl-playback-state', listener);
-    expect(container.querySelector('.tidp-player-bar')).toBeNull();
-    expect(li.querySelector('.tidp-art')?.classList.contains('tidp-art-playing')).toBe(false);
+    expect(container.querySelector('.player')).toBeNull();
+    expect(li.classList.contains('playing')).toBe(false);
     expect(mockPlay).not.toHaveBeenCalled();
-    expect(received).toContainEqual({ trackId: 'track-1', state: 'IDLE' });
+    expect(onChange).toHaveBeenLastCalledWith(null);
     warnSpy.mockRestore();
   });
 
@@ -313,20 +267,20 @@ describe('createPlayer', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     mockPlay.mockRejectedValueOnce(new Error('Autoplay blocked'));
 
-    const player = createPlayer();
+    const player = createPlayer(onChange);
     const li = makeTrackLi('track-1');
     container.appendChild(li);
 
     await expect(player.play('track-1', li)).resolves.toBeUndefined();
 
-    expect(container.querySelector('.tidp-player-bar')).toBeNull();
-    expect(li.querySelector('.tidp-art')?.classList.contains('tidp-art-playing')).toBe(false);
+    expect(container.querySelector('.player')).toBeNull();
+    expect(li.classList.contains('playing')).toBe(false);
     warnSpy.mockRestore();
   });
 
   it('catches sdkPlay() errors on resume and resets UI state cleanly', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const player = createPlayer();
+    const player = createPlayer(onChange);
     const li = makeTrackLi('track-1');
     container.appendChild(li);
 
@@ -336,7 +290,7 @@ describe('createPlayer', () => {
 
     await expect(player.play('track-1', li)).resolves.toBeUndefined();
 
-    expect(container.querySelector('.tidp-player-bar')).toBeNull();
+    expect(container.querySelector('.player')).toBeNull();
     warnSpy.mockRestore();
   });
 
@@ -353,7 +307,7 @@ describe('createPlayer', () => {
         requestedScopes: [],
       });
 
-    const player = createPlayer();
+    const player = createPlayer(onChange);
     const liA = makeTrackLi('track-a');
     const liB = makeTrackLi('track-b');
     container.append(liA, liB);
@@ -375,12 +329,12 @@ describe('createPlayer', () => {
 
     expect(mockLoad).toHaveBeenCalledTimes(1);
     expect(mockLoad).toHaveBeenCalledWith(expect.objectContaining({ productId: 'track-b' }));
-    expect(liB.nextElementSibling?.classList.contains('tidp-player-bar')).toBe(true);
-    expect(liA.querySelector('.tidp-art')?.classList.contains('tidp-art-playing')).toBe(false);
-    expect(liB.querySelector('.tidp-art')?.classList.contains('tidp-art-playing')).toBe(true);
+    expect(liB.nextElementSibling?.classList.contains('player')).toBe(true);
+    expect(liA.classList.contains('playing')).toBe(false);
+    expect(liB.classList.contains('playing')).toBe(true);
   });
 
-  it('ignores stale track A load() resolution and rejection after track B starts', async () => {
+  it('loads track C only once track A has settled, and ignores its failure', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     let rejectLoadA!: (err: unknown) => void;
     const loadA = new Promise<void>((_, rej) => { rejectLoadA = rej; });
@@ -389,25 +343,49 @@ describe('createPlayer', () => {
       .mockReturnValueOnce(loadA)
       .mockResolvedValueOnce(undefined);
 
-    const player = createPlayer();
+    const player = createPlayer(onChange);
     const liA = makeTrackLi('track-a');
     const liB = makeTrackLi('track-b');
-    container.append(liA, liB);
+    const liC = makeTrackLi('track-c');
+    container.append(liA, liB, liC);
 
     const playA = player.play('track-a', liA);
-    await Promise.resolve();
-    await Promise.resolve();
+    await vi.waitFor(() => expect(mockLoad).toHaveBeenCalled());
 
     const playB = player.play('track-b', liB);
-    await playB;
+    const playC = player.play('track-c', liC);
+    await Promise.resolve();
+    expect(mockLoad).toHaveBeenCalledTimes(1);
 
-    // Stale load A rejects after track B is already active
     rejectLoadA(new Error('Network abort'));
-    await playA;
+    await Promise.all([playA, playB, playC]);
+    // Track B was already replaced, so it is never loaded
+    expect(mockLoad).toHaveBeenCalledTimes(2);
+    expect(mockLoad).toHaveBeenLastCalledWith(expect.objectContaining({ productId: 'track-c' }));
 
-    expect(liB.nextElementSibling?.classList.contains('tidp-player-bar')).toBe(true);
+    expect(liC.nextElementSibling?.classList.contains('player')).toBe(true);
     expect(mockPlay).toHaveBeenCalledTimes(1);
     warnSpy.mockRestore();
+  });
+
+  it('waits for the load when the same track is clicked again', async () => {
+    let resolveLoad!: () => void;
+    mockLoad.mockReturnValueOnce(new Promise<void>((res) => { resolveLoad = res; }));
+    mockGetPlaybackState.mockReturnValue('NOT_PLAYING');
+    const player = createPlayer(onChange);
+    const li = makeTrackLi('track-1');
+    container.appendChild(li);
+
+    const plays = [player.play('track-1', li)];
+    await vi.waitFor(() => expect(mockLoad).toHaveBeenCalled());
+    plays.push(player.play('track-1', li));
+    await Promise.resolve();
+    expect(mockPlay).not.toHaveBeenCalled();
+    resolveLoad();
+    await Promise.all(plays);
+    expect(mockPlay).toHaveBeenCalled();
+    expect(mockLoad).toHaveBeenCalledTimes(1);
+    expect(li.classList.contains('playing')).toBe(true);
   });
 
   it('cancels pending load() when stop() is called before load resolves', async () => {
@@ -415,7 +393,7 @@ describe('createPlayer', () => {
     const pendingLoad = new Promise<void>((res) => { resolveLoad = res; });
     mockLoad.mockReturnValueOnce(pendingLoad);
 
-    const player = createPlayer();
+    const player = createPlayer(onChange);
     const li = makeTrackLi('track-1');
     container.appendChild(li);
 
@@ -427,12 +405,12 @@ describe('createPlayer', () => {
     resolveLoad();
     await playPromise;
 
-    expect(container.querySelector('.tidp-player-bar')).toBeNull();
+    expect(container.querySelector('.player')).toBeNull();
     expect(mockPlay).not.toHaveBeenCalled();
   });
 
   it('shows 30s preview badge and reason tooltip when actualAssetPresentation is PREVIEW', async () => {
-    const player = createPlayer();
+    const player = createPlayer(onChange);
     const li = makeTrackLi('track-1');
     container.appendChild(li);
 
@@ -447,16 +425,15 @@ describe('createPlayer', () => {
       },
     });
 
-    const badge = container.querySelector<HTMLElement>('.tidp-player-badge')!;
+    const badge = container.querySelector<HTMLElement>('.player-badge')!;
     expect(badge).not.toBeNull();
     expect(badge.hidden).toBe(false);
     expect(badge.textContent).toBe('30s preview');
     expect(badge.title).toContain('subscription');
-    expect(container.querySelector('.tidp-player-bar')?.classList.contains('tidp-player-preview')).toBe(true);
   });
 
   it('shows generic Preview badge for non-30s preview and hides it for FULL tracks', async () => {
-    const player = createPlayer();
+    const player = createPlayer(onChange);
     const li = makeTrackLi('track-1');
     container.appendChild(li);
 
@@ -470,7 +447,7 @@ describe('createPlayer', () => {
       },
     });
 
-    const badge = container.querySelector<HTMLElement>('.tidp-player-badge')!;
+    const badge = container.querySelector<HTMLElement>('.player-badge')!;
     expect(badge.hidden).toBe(false);
     expect(badge.textContent).toBe('Preview');
     expect(badge.title).toContain('purchase');
@@ -483,6 +460,5 @@ describe('createPlayer', () => {
     });
 
     expect(badge.hidden).toBe(true);
-    expect(container.querySelector('.tidp-player-bar')?.classList.contains('tidp-player-preview')).toBe(false);
   });
 });

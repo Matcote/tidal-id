@@ -52,22 +52,16 @@ The palette is neutral dark with a neon-violet interaction glow and separate sem
 
 ## Layout And Surfaces
 
-### Content Panel
+### Search Page
 
-- Width: `400px`, responsive down to `calc(100vw - 16px)`
-- Height: `337px` fixed when open, preserving the existing no-layout-shift behavior
-- Header: 44px
-- Body: 293px
+One page, shown in a panel on websites or in its own window from the context menu.
+
+- Panel: `400px` wide, responsive down to `calc(100vw - 16px)`, and a fixed `337px` high, so results never shift the layout
+- Window: `500px` by `620px`
+- Header: 48px, with a scrollable track list below it
 - Radius: 8px
 - Shadow: layered black depth plus violet glow
-- Body overlay uses blur only as a functional rescan/loading treatment
-
-### Results Popup
-
-- Width: 500px
-- Sticky 56px header
-- Scrollable track list below the header
-- Same row, button, picker, and player treatment as the inline panel
+- Blur covers the results only while searching again
 
 ### Options Page
 
@@ -80,7 +74,7 @@ The palette is neutral dark with a neon-violet interaction glow and separate sem
 
 ### Track Rows
 
-- Inline panel rows use 40px album art; results popup rows use 44px album art.
+- Album art is 40px.
 - Hover state pre-reserves the left border to avoid layout shift.
 - Row hover changes only the left border, with no transition. Never change or animate the blurred row artwork on hover; it re-rasterizes while scrolling.
 - Long titles, artists, and playlist names must clip or wrap safely without overlapping controls.
@@ -105,13 +99,12 @@ The palette is neutral dark with a neon-violet interaction glow and separate sem
 
 | File | Owns |
 | --- | --- |
-| `content.css` | Design tokens, injected popup, inline panel, and the search view shared with the results popup: track list, playlist picker, player bar |
-| `results/results.css` | Full-window layout overrides for the results popup, loaded after `content.css` |
+| `content.css` | The button and panel frame injected into websites |
+| `search/search.css` | Design tokens and the search page: track list, playlist picker, player bar |
 | `options/options.css` | Settings page |
 | `fonts/Geist-Variable.woff2` | Bundled Geist Sans font |
 
 ## Implementation Notes
 
 - Remote font links are avoided because content scripts run on arbitrary pages with arbitrary CSP.
-- Keep the extension workflow unchanged: no runtime message, storage key, OAuth, Tidal API, or player behavior changes are required for visual updates.
-- `padding: 0 !important` remains intentional on injected action buttons because host pages can apply aggressive global button styles.
+- Only `content.css` meets host page styles. Keep it small, and start each element from `all: initial`.

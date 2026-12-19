@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>tIDl — Search</title>
+  <link rel="stylesheet" href="search.css" />
+  <script type="module" src="search.js"></script>
+</head>
+<body>
+  <header class="header">
+    <svg class="logo" viewBox="0 0 512 341.337" fill="currentColor" aria-hidden="true"><path d="M341.331 85.325l-85.308 85.332 85.32 85.337-85.325 85.343-85.349-85.343 85.343-85.337-85.343-85.343L256.018.006l85.319 85.308L426.675 0 512 85.325l-85.325 85.344-85.344-85.344zm-170.656 0l-85.343 85.344L0 85.325 85.332 0l85.343 85.325z"/></svg>
+    <span class="arrow" aria-hidden="true">→</span>
+    <input id="query" class="query" type="text" placeholder="Search Tidal tracks…" aria-label="Search Tidal tracks" spellcheck="false" autocomplete="off" />
+    <button id="close" class="close" title="Close" aria-label="Close">
+      <svg viewBox="0 0 24 24" width="15" height="15" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
+  </header>
+
+  <main id="body" class="body">
+    <div id="loading" class="state"><div class="waveform"><span></span><span></span><span></span><span></span><span></span></div></div>
+    <ul id="results" class="results" hidden></ul>
+    <div id="message" class="state" hidden>
+      <p id="message-text"></p>
+      <button id="settings" class="command">Open Settings</button>
+      <button id="retry" class="command">Retry</button>
+    </div>
+  </main>
+
+  <div id="overlay" class="overlay" hidden><div class="waveform"><span></span><span></span><span></span><span></span><span></span></div></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <div id="picker" class="picker" popover>
+    <div class="picker-title">Add to playlist</div>
+    <input class="picker-filter" type="search" placeholder="Filter playlists…" aria-label="Filter playlists" spellcheck="false" autocomplete="off" />
+    <ul class="picker-list"></ul>
+  </div>
+</body>
+</html>

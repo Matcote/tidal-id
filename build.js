@@ -1,133 +1,63 @@
 const esbuild = require('esbuild');
 const fs = require('fs');
-
-const watch = process.argv.includes('--watch');
-const devServerUrl = process.env.TIDL_DEV_SERVER_URL || '';
-const isDevBuild = watch || Boolean(devServerUrl);
-
+const path = require('path');
 const { buildEnv } = require('./scripts/lib/build-env');
-const env = buildEnv();
 
-const sharedConfig = {
-  bundle: true,
-  outdir: '.',
-  platform: 'browser',
-  target: ['chrome120'],
-  sourcemap: isDevBuild,
-  define: {
-    'process.env.TIDAL_CLIENT_ID':     JSON.stringify(env.clientId),
-    'process.env.TIDL_DEV_SERVER_URL': JSON.stringify(devServerUrl),
-  },
-};
+const STATIC = ['manifest.json', 'content.css', 'options', 'search', 'icons', 'fonts'];
 
-// Entry points that do NOT use the player SDK — classic IIFE scripts
-const iifeEntryPoints = [
-  { in: 'src/background.ts',     out: 'dist/background' },
-  { in: 'src/options/options.ts', out: 'dist/options/options' },
-];
+/** Builds dist/. With `onRebuild`, also keeps it up to date and calls back after every change. */
+async function build({ onRebuild } = {}) {
+  fs.rmSync('dist', { recursive: true, force: true });
+  const copy = (entry) => fs.cpSync(entry, path.join('dist', entry), { recursive: true });
+  STATIC.forEach(copy);
 
-// Entry points that import @tidal-music/player (which uses top-level await).
-// Chrome content scripts are classic scripts, so we wrap ESM output in an
-// async IIFE to make top-level await valid.
-const playerEntryPoints = [
-  { in: 'src/content.ts',         out: 'dist/content' },
-  { in: 'src/results/results.ts', out: 'dist/results/results' },
-];
+  const shared = {
+    bundle: true,
+    outdir: 'dist',
+    target: 'chrome133',
+    sourcemap: Boolean(onRebuild),
+    define: { 'process.env.TIDAL_CLIENT_ID': JSON.stringify(buildEnv().clientId) },
+  };
+  const contexts = await Promise.all([
+    esbuild.context({
+      ...shared,
+      format: 'iife',
+      entryPoints: { background: 'src/background.ts', content: 'src/content.ts', 'options/options': 'src/options/options.ts' },
+    }),
+    // A module, so the player can load on demand and use top-level await
+    esbuild.context({
+      ...shared,
+      format: 'esm',
+      splitting: true,
+      chunkNames: 'search/[name]-[hash]',
+      entryPoints: { 'search/search': 'src/search/search.ts' },
+    }),
+  ]);
+  const rebuild = () => Promise.all(contexts.map((context) => context.rebuild()));
 
-const staticFiles = [
-  ['options/options.html', 'dist/options/options.html'],
-  ['options/options.css',  'dist/options/options.css'],
-  ['results/results.html', 'dist/results/results.html'],
-  ['results/results.css',  'dist/results/results.css'],
-  ['content.css',          'dist/content.css'],
-  ['manifest.json',        'dist/manifest.json'],
-];
-
-function copyStaticAssets() {
-  ['dist/options', 'dist/results', 'dist/icons', 'dist/fonts'].forEach(d => fs.mkdirSync(d, { recursive: true }));
-  staticFiles.forEach(([src, dst]) => copyStaticFile(src, dst));
-  fs.cpSync('icons', 'dist/icons', { recursive: true });
-  fs.cpSync('fonts', 'dist/fonts', { recursive: true });
-}
-
-function copyStaticFile(src, dst) {
-  if (src === 'manifest.json') {
-    copyManifest();
+  await rebuild();
+  if (!onRebuild) {
+    await Promise.all(contexts.map((context) => context.dispose()));
     return;
   }
-  fs.copyFileSync(src, dst);
-}
 
-function copyManifest() {
-  const manifest = JSON.parse(fs.readFileSync('manifest.json', 'utf8'));
-
-  if (devServerUrl) {
-    for (const script of manifest.content_scripts ?? []) {
-      delete script.css;
-    }
-  }
-
-  fs.writeFileSync('dist/manifest.json', `${JSON.stringify(manifest, null, 2)}\n`);
-}
-
-// esbuild plugin: strip ESM export statements from output.
-// Content scripts are classic scripts and can't use `export`.
-// The exports only exist so tests can import functions directly.
-const stripExportsPlugin = {
-  name: 'strip-exports',
-  setup(build) {
-    build.onEnd(result => {
-      for (const ep of playerEntryPoints) {
-        const file = ep.out + '.js';
-        if (!fs.existsSync(file)) continue;
-        let code = fs.readFileSync(file, 'utf8');
-        const stripped = code.replace(/export \{[\s\S]*?\};\n?/g, '');
-        if (stripped !== code) fs.writeFileSync(file, stripped);
-      }
+  let timer;
+  for (const entry of ['src', ...STATIC]) {
+    fs.watch(entry, { recursive: true }, () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        try {
+          STATIC.forEach(copy);
+          await rebuild();
+          await onRebuild();
+        } catch (err) {
+          if (!err.errors) console.error(err); // esbuild already printed its own
+        }
+      }, 100);
     });
-  },
-};
-
-async function build() {
-  fs.rmSync('dist', { recursive: true, force: true });
-  copyStaticAssets();
-
-  const iifeCtx = await esbuild.context({
-    ...sharedConfig,
-    entryPoints: iifeEntryPoints,
-    format: 'iife',
-  });
-
-  const playerCtx = await esbuild.context({
-    ...sharedConfig,
-    entryPoints: playerEntryPoints,
-    format: 'esm',
-    banner: { js: '(async () => {' },
-    footer: { js: '})();' },
-    plugins: [stripExportsPlugin],
-  });
-
-  if (watch) {
-    await Promise.all([iifeCtx.watch(), playerCtx.watch()]);
-    console.log('Watching...');
-    for (const [src, dst] of staticFiles) {
-      fs.watch(src, { recursive: true }, () => {
-        console.log(`[static] ${src} changed, copying...`);
-        copyStaticFile(src, dst);
-      });
-    }
-    fs.watch('icons', { recursive: true }, () => {
-      console.log('[static] icons changed, copying...');
-      fs.cpSync('icons', 'dist/icons', { recursive: true });
-    });
-    fs.watch('fonts', { recursive: true }, () => {
-      console.log('[static] fonts changed, copying...');
-      fs.cpSync('fonts', 'dist/fonts', { recursive: true });
-    });
-  } else {
-    await Promise.all([iifeCtx.rebuild(), playerCtx.rebuild()]);
-    await Promise.all([iifeCtx.dispose(), playerCtx.dispose()]);
   }
 }
 
-build().catch(() => process.exit(1));
+module.exports = { build };
+
+if (require.main === module) build().catch(() => process.exit(1));

@@ -66,7 +66,6 @@ describe('release configuration and versions', () => {
     expect(buildEnv({}, cwd).clientId).toBe('from-file');
     expect(buildEnv({ TIDAL_CLIENT_ID: 'from-env' }, cwd).clientId).toBe('from-env');
     expect(() => releaseEnv({ TIDAL_CLIENT_ID: ' ' }, cwd)).toThrow('requires');
-    expect(() => releaseEnv({ TIDL_DEV_SERVER_URL: 'http://localhost:8787' }, cwd)).toThrow('rejects');
     expect(() => releaseEnv({ TIDAL_CLIENT_ID: FIXTURE_CLIENT_ID }, cwd)).toThrow('cannot be published');
     expect(releaseEnv({ TIDAL_CLIENT_ID: FIXTURE_CLIENT_ID }, cwd, true).clientId).toBe(FIXTURE_CLIENT_ID);
   });
@@ -187,7 +186,7 @@ describe('production packaging', () => {
     expect(JSON.parse(pkg.run('unzip', ['-p', result.zip, 'manifest.json'], cwd)).version).toBe('0.1.2');
     expect(fs.readFileSync(`${result.zip}.sha256`, 'utf8')).toContain(result.checksum);
   });
-  it.each(['sourceMappingURL', 'TIDL_DEV_SERVER_URL', 'TIDAL_CLIENT_SECRET', 'private-test-secret-123456'])('blocks forbidden artifact content: %s', content => {
+  it.each(['sourceMappingURL', 'TIDAL_CLIENT_SECRET', 'private-test-secret-123456'])('blocks forbidden artifact content: %s', content => {
     const { cwd } = fixture();
     fs.writeFileSync(path.join(cwd, 'build.js'), `const fs=require('fs');fs.mkdirSync('dist',{recursive:true});fs.copyFileSync('manifest.json','dist/manifest.json');fs.writeFileSync('dist/background.js',${JSON.stringify(content)});`);
     expect(() => pkg.packageRelease({ cwd, env: { ...process.env, TIDAL_CLIENT_ID: 'test-id', TIDAL_CLIENT_SECRET: 'private-test-secret-123456' } })).toThrow();

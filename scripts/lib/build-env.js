@@ -12,13 +12,11 @@ function buildEnv(env = process.env, cwd = process.cwd()) {
   }
   return {
     clientId: String(env.TIDAL_CLIENT_ID ?? values.TIDAL_CLIENT_ID ?? '').trim(),
-    devServer: String(env.TIDL_DEV_SERVER_URL ?? '').trim(),
   };
 }
 function releaseEnv(env = process.env, cwd = process.cwd(), allowFixture = false) {
   const config = buildEnv(env, cwd);
   if (!config.clientId) throw new Error('Release packaging requires TIDAL_CLIENT_ID.');
-  if (config.devServer) throw new Error('Release packaging rejects TIDL_DEV_SERVER_URL. Stop the development build.');
   if (!allowFixture && config.clientId === FIXTURE_CLIENT_ID) throw new Error('CI fixture artifacts cannot be published.');
   return config;
 }

@@ -10,7 +10,6 @@ if (!targets.length) targets.push('dist');
 const forbiddenStrings = [
   { label: 'source map reference', value: 'sourceMappingURL' },
   { label: 'inline source map sources', value: 'sourcesContent' },
-  { label: 'dev server env marker', value: 'TIDL_DEV_SERVER_URL' },
   { label: 'client secret env marker', value: 'TIDAL_CLIENT_SECRET' },
 ];
 

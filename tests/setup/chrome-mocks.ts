@@ -50,6 +50,7 @@ const sessionStorageMock = makeStorage(sessionStore);
   },
   contextMenus: {
     create: vi.fn(),
+    removeAll: vi.fn((done: () => void) => done()),
     onClicked: { addListener: vi.fn() },
   },
   identity: {

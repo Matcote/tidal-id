@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { formatDuration, extractTracks } from '../../src/shared/tracks';
-import type { SearchResponse, TidalJsonApiResource } from '../../src/shared/types';
+import { buildTracks, formatDuration } from '../../src/search/tracks';
+import type { Resource } from '../../src/search/tracks';
 
 // ─── formatDuration ───────────────────────────────────────────────────────────
 
@@ -36,7 +36,7 @@ describe('formatDuration', () => {
 
 // ─── Fixture helpers ──────────────────────────────────────────────────────────
 
-function makeTrack(id: string, overrides: Partial<TidalJsonApiResource> = {}): TidalJsonApiResource {
+function makeTrack(id: string, overrides: Partial<Resource> = {}): Resource {
   return {
     id,
     type: 'tracks',
@@ -46,11 +46,11 @@ function makeTrack(id: string, overrides: Partial<TidalJsonApiResource> = {}): T
   };
 }
 
-function makeArtist(id: string, name: string): TidalJsonApiResource {
+function makeArtist(id: string, name: string): Resource {
   return { id, type: 'artists', attributes: { name } };
 }
 
-function makeAlbum(id: string, coverArtId?: string): TidalJsonApiResource {
+function makeAlbum(id: string, coverArtId?: string): Resource {
   return {
     id,
     type: 'albums',
@@ -61,59 +61,32 @@ function makeAlbum(id: string, coverArtId?: string): TidalJsonApiResource {
   };
 }
 
-function makeArtwork(id: string, files: Array<{ href: string; meta?: { width?: number } }>): TidalJsonApiResource {
+function makeArtwork(id: string, files: Array<{ href: string; meta?: { width?: number } }>): Resource {
   return { id, type: 'artworks', attributes: { files } };
 }
 
-function makeSearchResponse(
-  trackIds: string[],
-  included: TidalJsonApiResource[],
-): SearchResponse {
-  return {
-    data: [
-      {
-        id: 'sr1',
-        type: 'searchResults',
-        relationships: {
-          tracks: { data: trackIds.map(id => ({ id, type: 'tracks' })) },
-        },
-      },
-    ],
-    included,
-  };
-}
-
-// ─── extractTracks ────────────────────────────────────────────────────────────
-
-describe('extractTracks', () => {
-  it('returns empty array for empty data', () => {
-    expect(extractTracks({ data: [], included: [] })).toEqual([]);
-  });
-
-  it('returns empty array when data is undefined', () => {
-    expect(extractTracks({})).toEqual([]);
+describe('buildTracks', () => {
+  it('returns nothing for no IDs', () => {
+    expect(buildTracks([], [makeTrack('1')])).toEqual([]);
   });
 
   it('follows relationship ID order', () => {
     const t1 = makeTrack('1');
     const t2 = makeTrack('2');
-    const response = makeSearchResponse(['2', '1'], [t1, t2]);
-    const tracks = extractTracks(response);
+    const tracks = buildTracks(['2', '1'], [t1, t2]);
     expect(tracks.map(t => t.id)).toEqual(['2', '1']);
   });
 
   it('skips track IDs not in included', () => {
     const t1 = makeTrack('1');
-    const response = makeSearchResponse(['1', 'missing'], [t1]);
-    const tracks = extractTracks(response);
+    const tracks = buildTracks(['1', 'missing'], [t1]);
     expect(tracks.map(t => t.id)).toEqual(['1']);
   });
 
   it('falls back to "Unknown Track" when title absent', () => {
     const t = makeTrack('1');
     delete t.attributes!['title'];
-    const response = makeSearchResponse(['1'], [t]);
-    const tracks = extractTracks(response);
+    const tracks = buildTracks(['1'], [t]);
     expect(tracks[0]!.title).toBe('Unknown Track');
   });
 
@@ -122,8 +95,7 @@ describe('extractTracks', () => {
     const track = makeTrack('t1', {
       relationships: { artists: { data: [{ id: 'a1', type: 'artists' }] } },
     });
-    const response = makeSearchResponse(['t1'], [track, artist]);
-    const tracks = extractTracks(response);
+    const tracks = buildTracks(['t1'], [track, artist]);
     expect(tracks[0]!.artists).toEqual([{ id: 'a1', name: 'Some Artist' }]);
   });
 
@@ -131,8 +103,7 @@ describe('extractTracks', () => {
     const track = makeTrack('t1', {
       relationships: { artists: { data: [{ id: 'missing-artist', type: 'artists' }] } },
     });
-    const response = makeSearchResponse(['t1'], [track]);
-    const tracks = extractTracks(response);
+    const tracks = buildTracks(['t1'], [track]);
     expect(tracks[0]!.artists).toEqual([]);
   });
 
@@ -147,8 +118,7 @@ describe('extractTracks', () => {
         albums: { data: [{ id: 'al1', type: 'albums' }] },
       },
     });
-    const response = makeSearchResponse(['t1'], [track, album, artwork]);
-    const tracks = extractTracks(response);
+    const tracks = buildTracks(['t1'], [track, album, artwork]);
     expect(tracks[0]!.artUrl).toBe('https://img/160.jpg');
   });
 
@@ -162,33 +132,25 @@ describe('extractTracks', () => {
         albums: { data: [{ id: 'al1', type: 'albums' }] },
       },
     });
-    const response = makeSearchResponse(['t1'], [track, album, artwork]);
-    const tracks = extractTracks(response);
+    const tracks = buildTracks(['t1'], [track, album, artwork]);
     expect(tracks[0]!.artUrl).toBe('https://img/80.jpg');
   });
 
   it('sets artUrl to null when no album relationship', () => {
     const track = makeTrack('t1');
-    const response = makeSearchResponse(['t1'], [track]);
-    const tracks = extractTracks(response);
+    const tracks = buildTracks(['t1'], [track]);
     expect(tracks[0]!.artUrl).toBeNull();
   });
 
   it('passes duration through formatDuration', () => {
     const track = makeTrack('t1', { attributes: { title: 'T', duration: 'PT2M30S' } });
-    const response = makeSearchResponse(['t1'], [track]);
-    const tracks = extractTracks(response);
+    const tracks = buildTracks(['t1'], [track]);
     expect(tracks[0]!.duration).toBe('2:30');
   });
 
-  it('falls back to all tracks in included when no searchResult relationships', () => {
-    const t1 = makeTrack('1');
-    const t2 = makeTrack('2');
-    const response: SearchResponse = {
-      data: [{ id: 'sr1', type: 'searchResults', relationships: {} }],
-      included: [t1, t2],
-    };
-    const tracks = extractTracks(response);
-    expect(tracks.map(t => t.id)).toEqual(['1', '2']);
+  it('ignores artwork that is not served over HTTPS', () => {
+    const track = makeTrack('t1', { relationships: { albums: { data: [{ id: 'al1', type: 'albums' }] } } });
+    const tracks = buildTracks(['t1'], [track, makeAlbum('al1', 'aw1'), makeArtwork('aw1', [{ href: 'javascript:alert(1)' }])]);
+    expect(tracks[0]!.artUrl).toBeNull();
   });
 });

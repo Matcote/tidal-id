@@ -1,343 +1,134 @@
 // tIDl — Content Script
-// Shows a floating "Search Tidal" button when text is selected,
-// then morphs it into an inline search panel.
+// Shows a "Search Tidal" button next to selected text, then morphs it into a panel framing the search page.
 
-import { MAX_QUERY_LENGTH } from './shared/constants';
-import { createSearchView } from './shared/search-view';
-import type { SearchView } from './shared/search-view';
+import { CLOSE_PANEL_MESSAGE, MAX_QUERY_LENGTH, MIN_QUERY_LENGTH } from './shared/constants';
 
-let tidalPopupBtn: HTMLButtonElement | null = null;
-let tidalPanel: HTMLDivElement | null = null;
-let searchView: SearchView | null = null;
-let popupTimer: ReturnType<typeof setTimeout> | null = null;
+const MARGIN = 8;
+const BUTTON = { width: 140, height: 34 };
+const PANEL = { width: 400, height: 337 };
+const DRAG_DISTANCE = 5;
+const TRIPLE_CLICK_MS = 200;
 
-const PANEL_WIDTH = 400;
-const PANEL_HEIGHT = 337;
+const TIDAL_LOGO = '<svg width="20" height="13" viewBox="0 0 512 341.337" fill="white"><path d="M341.331 85.325l-85.308 85.332 85.32 85.337-85.325 85.343-85.349-85.343 85.343-85.337-85.343-85.343L256.018.006l85.319 85.308L426.675 0 512 85.325l-85.325 85.344-85.344-85.344zm-170.656 0l-85.343 85.344L0 85.325 85.332 0l85.343 85.325z"/></svg>';
 
-const DEV_SERVER_URL = process.env.TIDL_DEV_SERVER_URL;
+// The button or the panel that replaced it; at most one is on the page.
+let shown: HTMLElement | null = null;
+let panelFrame: HTMLIFrameElement | null = null;
+let buttonTimer: ReturnType<typeof setTimeout> | undefined;
 
-type DevServerEvent = {
-  type?: 'content-css' | 'extension-reload';
-  version?: number;
-  paths?: string[];
-  useContentFallback?: boolean;
-};
-
-if (DEV_SERVER_URL) {
-  installDevReload(DEV_SERVER_URL);
+function show(el: HTMLElement): void {
+  dismiss();
+  shown = el;
+  document.documentElement.append(el);
 }
 
-function installDevReload(serverUrl: string): void {
-  void reloadDevContentCss(Date.now());
-
-  if (typeof EventSource === 'undefined') {
-    return;
-  }
-
-  let retryTimer: number | undefined;
-
-  const connect = () => {
-    const events = new EventSource(`${serverUrl}/events`);
-
-    events.onmessage = (event) => {
-      let msg: DevServerEvent;
-      try {
-        msg = JSON.parse(event.data) as DevServerEvent;
-      } catch {
-        return;
-      }
-
-      if (msg.type === 'content-css') {
-        void reloadDevContentCss(msg.version ?? Date.now());
-        return;
-      }
-
-      if (msg.type === 'extension-reload') {
-        reloadPageForDevBuild(Boolean(msg.useContentFallback));
-      }
-    };
-
-    events.onerror = () => {
-      events.close();
-      window.clearTimeout(retryTimer);
-      retryTimer = window.setTimeout(connect, 1000);
-    };
-  };
-
-  connect();
+function dismiss(): void {
+  clearTimeout(buttonTimer);
+  shown?.remove();
+  shown = null;
+  panelFrame = null;
 }
 
-async function reloadDevContentCss(version: number): Promise<void> {
-  try {
-    const response = await fetch(chrome.runtime.getURL(`content.css?tidl-dev=${version}`), { cache: 'no-store' });
-    if (!response.ok) return;
+// ─── Selection ───────────────────────────────────────────────────────────────
 
-    const style = getOrCreateDevStyle();
-    style.textContent = rewriteDevCssUrls(await response.text());
-  } catch {
-    // The dev server and extension can briefly disagree during reloads.
-  }
-}
-
-function getOrCreateDevStyle(): HTMLStyleElement {
-  const existing = document.getElementById('tidl-dev-content-css');
-  if (existing instanceof HTMLStyleElement) return existing;
-
-  const style = document.createElement('style');
-  style.id = 'tidl-dev-content-css';
-  (document.head ?? document.documentElement).appendChild(style);
-  return style;
-}
-
-export function rewriteDevCssUrls(css: string): string {
-  // Chrome only expands this placeholder in manifest-injected CSS, not in our dev <style>.
-  return css.replaceAll('__MSG_@@extension_id__', chrome.runtime.id).replace(
-    /url\((['"]?)(?!data:|https?:|chrome-extension:|\/|#)([^'")]+)\1\)/g,
-    (_match, _quote: string, url: string) => `url("${chrome.runtime.getURL(url)}")`,
-  );
-}
-
-function reloadPageForDevBuild(useContentFallback: boolean): void {
-  if (useContentFallback) {
-    window.setTimeout(() => window.location.reload(), 700);
-    void chrome.runtime.sendMessage({ type: 'DEV_RELOAD_EXTENSION' }).catch(() => {
-      window.location.reload();
-    });
-    return;
-  }
-
-  window.setTimeout(() => window.location.reload(), 700);
-}
-
-// ─── Cleanup ──────────────────────────────────────────────────────────────────
-
-function clearPopupTimer(): void {
-  if (popupTimer !== null) {
-    clearTimeout(popupTimer);
-    popupTimer = null;
-  }
-}
-
-function removePopup(): void {
-  clearPopupTimer();
-  if (tidalPopupBtn) {
-    tidalPopupBtn.remove();
-    tidalPopupBtn = null;
-  }
-}
-
-function removePanel(): void {
-  searchView?.destroy();
-  searchView = null;
-  tidalPanel?.remove();
-  tidalPanel = null;
-}
-
-// ─── Text Selection Popup ─────────────────────────────────────────────────────
-
-export function isEditableTarget(el: Element | null): boolean {
-  if (!el) return false;
-  if (
-    el instanceof HTMLInputElement ||
-    el instanceof HTMLTextAreaElement ||
-    el instanceof HTMLSelectElement
-  ) {
-    return true;
-  }
-  if (!(el instanceof HTMLElement)) return false;
-  if (typeof el.isContentEditable === 'boolean') return el.isContentEditable;
-  return el.contentEditable === 'true';
-}
-
-// Track whether the user is intentionally selecting text (drag, double-click,
-// or triple-click) vs. a plain single click that might leave a stale selection.
-let selectionIntent = false;
-let mousedownPos: { x: number; y: number } | null = null;
+// A plain click can leave an old selection behind, so only a drag or multi-click counts.
+let pressedAt = { x: 0, y: 0 };
 
 document.addEventListener('mousedown', (e) => {
-  clearPopupTimer();
-  selectionIntent = false;
-  mousedownPos = { x: e.clientX, y: e.clientY };
-
-  // double-click / triple-click → intentional selection
-  if (e.detail >= 2) selectionIntent = true;
-
-  // Dismiss popup/panel when clicking outside them
-  if (tidalPopupBtn && e.target instanceof Node && !tidalPopupBtn.contains(e.target)) removePopup();
-  if (searchView && e.target instanceof Node && !searchView.contains(e.target)) removePanel();
+  pressedAt = { x: e.clientX, y: e.clientY };
+  if (!isInside(e)) dismiss();
 });
 
 document.addEventListener('mouseup', (e) => {
-  if (tidalPopupBtn && e.target instanceof Node && tidalPopupBtn.contains(e.target)) return;
-  if (searchView && e.target instanceof Node && searchView.contains(e.target)) return;
+  const dragged = Math.hypot(e.clientX - pressedAt.x, e.clientY - pressedAt.y) > DRAG_DISTANCE;
+  if (isInside(e) || !(dragged || e.detail >= 2) || isEditable(document.activeElement)) return;
 
-  // Detect click-and-drag (moved more than 5 px)
-  if (mousedownPos) {
-    const dx = e.clientX - mousedownPos.x;
-    const dy = e.clientY - mousedownPos.y;
-    if (dx * dx + dy * dy > 25) selectionIntent = true;
-  }
-
-  if (!selectionIntent) return;
-  if (isEditableTarget(document.activeElement)) return;
-
-  // If this is a double-click, delay slightly so a triple-click can complete
-  // first — otherwise the popup flickers on before being replaced by the
-  // triple-click's full-line selection.
-  const delay = e.detail === 2 ? 200 : 0;
-
-  clearPopupTimer();
-  popupTimer = setTimeout(async () => {
-    popupTimer = null;
-
-    let selectionPopup = true;
-    try {
-      ({ selectionPopup = true } = await chrome.storage.local.get('selectionPopup') as { selectionPopup?: boolean });
-    } catch { return; } // extension context invalidated
-    if (!selectionPopup) return;
-
-    const sel = window.getSelection();
-    const text = sel?.toString().trim();
-    if (!sel || !text || text.length < 2 || text.length > MAX_QUERY_LENGTH) {
-      removePopup();
-      return;
-    }
-
-    const range = sel.getRangeAt(0);
-    const rect = range.getBoundingClientRect();
-
-    removePopup();
-
-    tidalPopupBtn = document.createElement('button');
-    tidalPopupBtn.id = 'tidl-popup';
-    tidalPopupBtn.title = 'Search Tidal';
-    tidalPopupBtn.innerHTML = `
-      <svg width="20" height="13" viewBox="0 0 512 341.337" fill="white" xmlns="http://www.w3.org/2000/svg" shape-rendering="geometricPrecision" fill-rule="evenodd" clip-rule="evenodd"><path fill-rule="nonzero" d="M341.331 85.325l-85.308 85.332 85.32 85.337-85.325 85.343-85.349-85.343 85.343-85.337-85.343-85.343L256.018.006l85.319 85.308L426.675 0 512 85.325l-85.325 85.344-85.344-85.344zm-170.656 0l-85.343 85.344L0 85.325 85.332 0l85.343 85.325z"/></svg>
-      Search Tidal
-    `;
-
-    const btnEstimatedWidth = 140;
-    const btnEstimatedHeight = 34;
-    const vw = document.documentElement.clientWidth;
-    const x = Math.max(
-      window.scrollX + 8,
-      Math.min(
-        rect.left + window.scrollX + rect.width / 2 - btnEstimatedWidth / 2,
-        window.scrollX + vw - btnEstimatedWidth - 8,
-      ),
-    );
-
-    // Prefer below; go above only if more space exists there
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const spaceAbove = rect.top;
-    const placement = spaceBelow >= PANEL_HEIGHT ? 'below' : spaceAbove > spaceBelow ? 'above' : 'below';
-    const yRaw =
-      placement === 'above'
-        ? rect.top + window.scrollY - btnEstimatedHeight - 8
-        : rect.bottom + window.scrollY + 8;
-    const y = Math.max(
-      window.scrollY + 8,
-      Math.min(yRaw, window.scrollY + window.innerHeight - btnEstimatedHeight - 8),
-    );
-
-    tidalPopupBtn.style.left = `${x}px`;
-    tidalPopupBtn.style.top = `${y}px`;
-
-    const capturedText = text;
-    tidalPopupBtn.addEventListener('click', (ev) => {
-      ev.stopPropagation();
-      ev.preventDefault();
-
-      // Capture button geometry before removal
-      const btnRect = tidalPopupBtn!.getBoundingClientRect();
-      const btnAbsLeft = window.scrollX + btnRect.left;
-      const btnAbsTop = window.scrollY + btnRect.top;
-      const btnW = btnRect.width;
-      const btnH = btnRect.height;
-
-      removePopup();
-      openSearchPanel(capturedText, btnAbsLeft, btnAbsTop, btnW, btnH, placement);
-    });
-
-    document.body.appendChild(tidalPopupBtn);
-  }, delay);
+  // After a double-click, wait in case it becomes a triple-click that selects the whole line.
+  clearTimeout(buttonTimer);
+  buttonTimer = setTimeout(offerSearch, e.detail === 2 ? TRIPLE_CLICK_MS : 0);
 });
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { removePopup(); removePanel(); }
+  if (e.key === 'Escape') dismiss();
 });
 
-// ─── Inline Search Panel ──────────────────────────────────────────────────────
+window.addEventListener('message', (e) => {
+  if (panelFrame && e.source === panelFrame.contentWindow && e.data === CLOSE_PANEL_MESSAGE) dismiss();
+});
 
-function openSearchPanel(
-  query: string,
-  btnLeft: number,
-  btnTop: number,
-  btnW: number,
-  btnH: number,
-  placement: 'above' | 'below' = 'below',
-): void {
-  removePanel();
+function isInside(e: MouseEvent): boolean {
+  return shown !== null && e.target instanceof Node && shown.contains(e.target);
+}
 
-  const vw = document.documentElement.clientWidth;
-  // Clamp so panel fits on screen, expanding rightward from button position
-  const panelLeft = Math.max(
-    window.scrollX + 8,
-    Math.min(btnLeft, window.scrollX + vw - PANEL_WIDTH - 8),
-  );
+export function isEditable(el: Element | null): boolean {
+  return el !== null && (el.matches('input, textarea, select') || (el as HTMLElement).isContentEditable);
+}
 
-  tidalPanel = document.createElement('div');
-  tidalPanel.id = 'tidl-panel';
+// ─── Button ──────────────────────────────────────────────────────────────────
 
-  // Start at exact button position/size for seamless morph
-  tidalPanel.style.left = `${panelLeft}px`;
-  tidalPanel.style.setProperty('--btn-w', `${Math.round(btnW)}px`);
-  tidalPanel.style.setProperty('--btn-h', `${Math.round(btnH)}px`);
-
-  if (placement === 'above') {
-    // Anchor so the panel's bottom edge stays at the button's bottom edge.
-    // translateY(-100%) shifts the panel up by its own rendered height, so as
-    // max-height grows the panel expands upward — no dependency on scrollHeight
-    // or the containing block's dimensions.
-    // Clamp the anchor so the panel's top edge never goes above the viewport.
-    const desiredAnchor = btnTop + btnH;
-    const minAnchor = window.scrollY + 8 + PANEL_HEIGHT;
-    tidalPanel.style.top = `${Math.max(desiredAnchor, minAnchor)}px`;
-    tidalPanel.classList.add('tidp-above');
-  } else {
-    const maxTop = window.scrollY + window.innerHeight - PANEL_HEIGHT - 8;
-    tidalPanel.style.top = `${Math.min(btnTop, maxTop)}px`;
+async function offerSearch(): Promise<void> {
+  if (isSandboxed()) return;
+  try {
+    const { selectionPopup = true } = await chrome.storage.local.get('selectionPopup') as { selectionPopup?: boolean };
+    if (!selectionPopup) return;
+  } catch {
+    return; // The extension was updated or removed since this page loaded
   }
 
-  searchView = createSearchView({
-    root: tidalPanel,
-    logoHtml: `<span class="tidp-logo"><svg xmlns="http://www.w3.org/2000/svg" shape-rendering="geometricPrecision" text-rendering="geometricPrecision" image-rendering="optimizeQuality" fill-rule="evenodd" clip-rule="evenodd" viewBox="0 0 512 341.337"><path fill="#fff" fill-rule="nonzero" d="M341.331 85.325l-85.308 85.332 85.32 85.337-85.325 85.343-85.349-85.343 85.343-85.337-85.343-85.343L256.018.006l85.319 85.308L426.675 0 512 85.325l-85.325 85.344-85.344-85.344zm-170.656 0l-85.343 85.344L0 85.325 85.332 0l85.343 85.325z"/></svg></span>`,
-  });
+  const selection = window.getSelection();
+  const query = selection?.toString().trim() ?? '';
+  if (!selection || query.length < MIN_QUERY_LENGTH || query.length > MAX_QUERY_LENGTH) return;
 
-  const closeBtn = document.createElement('button');
-  closeBtn.className = 'tidp-close';
-  closeBtn.title = 'Close';
-  closeBtn.setAttribute('aria-label', 'Close');
-  closeBtn.innerHTML = `
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="15" height="15" stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
-      <line x1="18" y1="6" x2="6" y2="18"/>
-      <line x1="6" y1="6" x2="18" y2="18"/>
-    </svg>
-  `;
-  closeBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    removePanel();
-  });
-  tidalPanel.querySelector('.tidp-header')!.appendChild(closeBtn);
+  // Below the selection, unless the panel only has room above it
+  const rect = selection.getRangeAt(0).getBoundingClientRect();
+  const spaceBelow = window.innerHeight - rect.bottom;
+  const above = spaceBelow < PANEL.height && rect.top > spaceBelow;
 
-  document.body.appendChild(tidalPanel);
+  const button = document.createElement('button');
+  button.id = 'tidl-button';
+  button.title = 'Search Tidal';
+  button.innerHTML = `${TIDAL_LOGO} Search Tidal`;
+  place(
+    button,
+    rect.left + rect.width / 2 - BUTTON.width / 2,
+    above ? rect.top - BUTTON.height - MARGIN : rect.bottom + MARGIN,
+    BUTTON,
+  );
+  button.addEventListener('click', () => openPanel(query, button.getBoundingClientRect(), above));
+  show(button);
+}
 
-  // Trigger expansion on next two frames (ensures initial styles are painted first)
-  requestAnimationFrame(() => {
-    requestAnimationFrame(() => {
-      tidalPanel?.classList.add('tidp-open');
-    });
-  });
+/** Sites like raw.githubusercontent.com sandbox their pages, and the search page can't run in a frame there. */
+function isSandboxed(): boolean {
+  return window.origin === 'null' && location.protocol !== 'file:';
+}
 
-  void searchView.open(query);
+/** Positions an element on the page, kept inside the visible part of it. */
+function place(el: HTMLElement, left: number, top: number, size: { width: number; height: number }): void {
+  const clamp = (value: number, max: number) => Math.max(MARGIN, Math.min(value, max - MARGIN));
+  el.style.left = `${window.scrollX + clamp(left, document.documentElement.clientWidth - size.width)}px`;
+  el.style.top = `${window.scrollY + clamp(top, window.innerHeight - size.height)}px`;
+}
+
+// ─── Panel ───────────────────────────────────────────────────────────────────
+
+function openPanel(query: string, from: DOMRect, above: boolean): void {
+  const panel = document.createElement('div');
+  panel.id = 'tidl-panel';
+  // Starts as the button, and grows away from the selection
+  panel.style.setProperty('--from-width', `${from.width}px`);
+  panel.style.setProperty('--from-height', `${from.height}px`);
+  panel.style.setProperty('--from-top', above ? `${PANEL.height - from.height}px` : '0px');
+  place(panel, from.left, above ? from.bottom - PANEL.height : from.top, PANEL);
+
+  const frame = document.createElement('iframe');
+  frame.src = chrome.runtime.getURL(`search/search.html?q=${encodeURIComponent(query)}`);
+  frame.allow = 'autoplay *; encrypted-media *';
+  frame.setAttribute('credentialless', ''); // Lets it load on cross-origin isolated sites
+  frame.style.cssText = `display: block; width: min(${PANEL.width - 2}px, 100vw - 18px); height: ${PANEL.height - 2}px; border: 0;`;
+
+  // The closed shadow root keeps the page from reading the frame's URL and embedding it itself.
+  panel.attachShadow({ mode: 'closed' }).append(frame);
+  show(panel);
+  panelFrame = frame;
 }
